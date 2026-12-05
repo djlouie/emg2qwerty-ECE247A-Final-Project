@@ -278,3 +278,159 @@ class TDSConvEncoder(nn.Module):
 
     def forward(self, inputs: torch.Tensor) -> torch.Tensor:
         return self.tds_conv_blocks(inputs)  # (T, N, num_features)
+
+class RNNEncoder(nn.Module):
+    """
+
+    Args:
+        num_features (int): ``num_features`` for an input of shape
+            (T, N, num_features).
+        hidden_size (int): The number of features in the hidden state of the RNN.
+        num_layers (int): Number of recurrent layers.
+    """
+
+    def __init__(
+        self,
+        num_features: int,
+        hidden_size: int,
+        num_layers: int = 1,
+    ) -> None:
+        super().__init__()
+
+        self.rnn = nn.RNN(
+            input_size=num_features,
+            hidden_size=hidden_size,
+            num_layers=num_layers,
+            batch_first=False,
+        )
+
+    def forward(self, inputs: torch.Tensor) -> torch.Tensor:
+        
+        if not self.training:
+            # Disable cuDNN for inference on longe sequences to avoid cuDNN's time-step limit
+            with torch.backends.cudnn.flags(enabled=False):
+                outputs, _ = self.rnn(inputs)
+        else:
+            # Inputs: (T, N, num_features)
+            # Outputs: (T, N, hidden_size)
+            outputs, _ = self.rnn(inputs)
+        return outputs
+
+class LSTMEncoder(nn.Module):
+    """
+
+    Args:
+        num_features (int): ``num_features`` for an input of shape
+            (T, N, num_features).
+        hidden_size (int): The number of features in the hidden state of the RNN.
+        num_layers (int): Number of recurrent layers.
+    """
+
+    def __init__(
+        self,
+        num_features: int,
+        hidden_size: int,
+        num_layers: int = 1,
+    ) -> None:
+        super().__init__()
+
+        self.lstm = nn.LSTM(
+            input_size=num_features,
+            hidden_size=hidden_size,
+            num_layers=num_layers,
+            batch_first=False,
+        )
+
+    def forward(self, inputs: torch.Tensor) -> torch.Tensor:
+
+        if not self.training:
+            # Disable cuDNN for inference on longe sequences to avoid cuDNN's time-step limit
+            with torch.backends.cudnn.flags(enabled=False):
+                outputs, _ = self.lstm(inputs)
+        else:
+            # Inputs: (T, N, num_features)
+            # Outputs: (T, N, hidden_size)
+            outputs, _ = self.lstm(inputs)
+        return outputs
+
+class GRUEncoder(nn.Module):
+    """
+
+    Args:
+        num_features (int): ``num_features`` for an input of shape
+            (T, N, num_features).
+        hidden_size (int): The number of features in the hidden state of the RNN.
+        num_layers (int): Number of recurrent layers.
+    """
+
+    def __init__(
+        self,
+        num_features: int,
+        hidden_size: int,
+        num_layers: int = 1,
+    ) -> None:
+        super().__init__()
+
+        self.gru = nn.GRU(
+            input_size=num_features,
+            hidden_size=hidden_size,
+            num_layers=num_layers,
+            batch_first=False,
+        )
+
+    def forward(self, inputs: torch.Tensor) -> torch.Tensor:
+
+        if not self.training:
+            # Disable cuDNN for inference on longe sequences to avoid cuDNN's time-step limit
+            with torch.backends.cudnn.flags(enabled=False):
+                print(inputs.shape)
+                outputs, _ = self.gru(inputs)
+        else:
+            # Inputs: (T, N, num_features)
+            # Outputs: (T, N, hidden_size)
+            outputs, _ = self.gru(inputs)
+        return outputs
+
+class TransformerEncoder(nn.Module):
+    """
+
+    Args:
+        num_features (int): ``num_features`` for an input of shape
+            (T, N, num_features).
+        hidden_size (int): The number of features in the hidden state of the RNN.
+        num_layers (int): Number of recurrent layers.
+    """
+
+    def __init__(
+        self,
+        input_dim: int,
+        d_model: int,
+        nhead: int,
+        num_layers,
+        dim_feedforward: int,
+    ) -> None:
+        super().__init__()
+
+        layer = nn.TransformerEncoderLayer(
+            d_model=d_model,
+            nhead=nhead,
+            dim_feedforward=dim_feedforward,
+            batch_first=False,
+        )
+
+        transformer_encoder = nn.TransformerEncoder(
+            encoder_layer=layer,
+            num_layers=num_layers,
+        )
+
+    def forward(self, inputs: torch.Tensor) -> torch.Tensor:
+
+        if not self.training:
+            # Disable cuDNN for inference on longe sequences to avoid cuDNN's time-step limit
+            with torch.backends.cudnn.flags(enabled=False):
+                outputs, _ = self.gru(inputs)
+        else:
+            # Inputs: (T, N, num_features)
+            # Outputs: (T, N, hidden_size)
+            outputs, _ = self.gru(inputs)
+        return outputs

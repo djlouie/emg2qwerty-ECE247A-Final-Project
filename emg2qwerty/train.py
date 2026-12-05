@@ -19,6 +19,14 @@ from omegaconf import DictConfig, ListConfig, OmegaConf
 from emg2qwerty import transforms, utils
 from emg2qwerty.transforms import Transform
 
+import torch
+_orig_torch_load = torch.load
+def _trusted_torch_load(*args, **kwargs):
+    kwargs.setdefault("weights_only", False)
+    return _orig_torch_load(*args, **kwargs)
+torch.load = _trusted_torch_load
+
+os.environ.setdefault("TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD", "1")
 
 log = logging.getLogger(__name__)
 
@@ -70,6 +78,11 @@ def main(config: DictConfig):
             lr_scheduler=config.lr_scheduler,
             decoder=config.decoder,
         )
+
+    # Log model parameters
+    total_params = sum(p.numel() for p in module.parameters())
+    trainable_params = sum(p.numel() for p in module.parameters() if p.requires_grad)
+    log.info(f"Model parameters — Total: {total_params:,} | Trainable: {trainable_params:,}")
 
     # Instantiate LightningDataModule
     log.info(f"Instantiating LightningDataModule {config.datamodule}")
