@@ -19,7 +19,7 @@ from torchmetrics import MetricCollection
 
 from emg2qwerty import utils
 from emg2qwerty.charset import charset
-from emg2qwerty.data import LabelData, WindowedEMGDataset
+from emg2qwerty.data import LabelData, WeightedSubsetDataset, WindowedEMGDataset
 from emg2qwerty.metrics import CharacterErrorRates
 from emg2qwerty.modules import (
     MultiBandRotationInvariantMLP,
@@ -59,6 +59,25 @@ class WindowedEMGDataModule(pl.LightningDataModule):
         self.val_transform = val_transform
         self.test_transform = test_transform
 
+        # Optional weighted subset state for CRAIG / subset selection
+        self._subset_indices: Sequence[int] | None = None
+        self._subset_weights: Sequence[float] | None = None
+        self._reload_train_dataloader: bool = False
+
+    def set_train_subset(
+        self, indices: Sequence[int], weights: Sequence[float] | None = None
+    ) -> None:
+        self._subset_indices = [int(i) for i in indices]
+        self._subset_weights = (
+            [float(w) for w in weights]
+            if weights is not None
+            else [1.0] * len(self._subset_indices)
+        )
+
+    def clear_train_subset(self) -> None:
+        self._subset_indices = None
+        self._subset_weights = None
+
     def setup(self, stage: str | None = None) -> None:
         self.train_dataset = ConcatDataset(
             [
@@ -68,6 +87,20 @@ class WindowedEMGDataModule(pl.LightningDataModule):
                     window_length=self.window_length,
                     padding=self.padding,
                     jitter=True,
+                )
+                for hdf5_path in self.train_sessions
+            ]
+        )
+        # Deterministic, unaugmented view of the exact same training windows
+        # (1-to-1 index match with self.train_dataset) for CRAIG gradient extraction.
+        self.train_eval_dataset = ConcatDataset(
+            [
+                WindowedEMGDataset(
+                    hdf5_path,
+                    transform=self.val_transform,
+                    window_length=self.window_length,
+                    padding=self.padding,
+                    jitter=False,
                 )
                 for hdf5_path in self.train_sessions
             ]
@@ -100,14 +133,35 @@ class WindowedEMGDataModule(pl.LightningDataModule):
         )
 
     def train_dataloader(self) -> DataLoader:
+        dataset: torch.utils.data.Dataset = self.train_dataset
+        if self._subset_indices is not None and self._subset_weights is not None:
+            dataset = WeightedSubsetDataset(
+                self.train_dataset,
+                indices=self._subset_indices,
+                weights=self._subset_weights,
+            )
+        use_persistent = (
+            self.num_workers > 0 and not self._reload_train_dataloader
+        )
         return DataLoader(
-            self.train_dataset,
+            dataset,
             batch_size=self.batch_size,
             shuffle=True,
             num_workers=self.num_workers,
             collate_fn=WindowedEMGDataset.collate,
             pin_memory=True,
-            persistent_workers=True,
+            persistent_workers=use_persistent,
+        )
+
+    def train_eval_dataloader(self, batch_size: int | None = None) -> DataLoader:
+        return DataLoader(
+            self.train_eval_dataset,
+            batch_size=batch_size or self.batch_size,
+            shuffle=False,
+            num_workers=self.num_workers,
+            collate_fn=WindowedEMGDataset.collate,
+            pin_memory=True,
+            persistent_workers=False,
         )
 
     def val_dataloader(self) -> DataLoader:
@@ -181,6 +235,9 @@ class TDSConvCTCModule(pl.LightningModule):
 
         # Criterion
         self.ctc_loss = nn.CTCLoss(blank=charset().null_class)
+        self.ctc_loss_none = nn.CTCLoss(
+            blank=charset().null_class, reduction="none", zero_infinity=True
+        )
 
         # Decoder
         self.decoder = instantiate(decoder)
@@ -196,6 +253,14 @@ class TDSConvCTCModule(pl.LightningModule):
 
     def forward(self, inputs: torch.Tensor) -> torch.Tensor:
         return self.model(inputs)
+
+    def forward_features_and_logits(
+        self, inputs: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Return pre-classifier features (T_out, N, D) and raw logits (T_out, N, C)."""
+        features = self.model[:-2](inputs)
+        logits = self.model[-2](features)
+        return features, logits
 
     def _step(
         self, phase: str, batch: dict[str, torch.Tensor], *args, **kwargs
@@ -215,12 +280,28 @@ class TDSConvCTCModule(pl.LightningModule):
         T_diff = inputs.shape[0] - emissions.shape[0]
         emission_lengths = input_lengths - T_diff
 
-        loss = self.ctc_loss(
-            log_probs=emissions,  # (T, N, num_classes)
-            targets=targets.transpose(0, 1),  # (T, N) -> (N, T)
-            input_lengths=emission_lengths,  # (N,)
-            target_lengths=target_lengths,  # (N,)
-        )
+        if phase == "train" and "sample_weights" in batch:
+            per_sample_loss = self.ctc_loss_none(
+                log_probs=emissions,  # (T, N, num_classes)
+                targets=targets.transpose(0, 1),  # (T, N) -> (N, T)
+                input_lengths=emission_lengths,  # (N,)
+                target_lengths=target_lengths,  # (N,)
+            )
+            # Match PyTorch CTCLoss(reduction="mean") per-sample length normalization
+            norm = target_lengths.to(per_sample_loss.dtype).clamp(min=1.0)
+            sample_weights = batch["sample_weights"].to(
+                device=per_sample_loss.device, dtype=per_sample_loss.dtype
+            )
+            # Keep every mini-batch's effective loss scale normalized to 1.0
+            sample_weights = sample_weights / sample_weights.mean().clamp(min=1e-8)
+            loss = ((per_sample_loss / norm) * sample_weights).mean()
+        else:
+            loss = self.ctc_loss(
+                log_probs=emissions,  # (T, N, num_classes)
+                targets=targets.transpose(0, 1),  # (T, N) -> (N, T)
+                input_lengths=emission_lengths,  # (N,)
+                target_lengths=target_lengths,  # (N,)
+            )
 
         # Decode emissions
         predictions = self.decoder.decode_batch(

@@ -17,6 +17,7 @@ from hydra.utils import get_original_cwd, instantiate
 from omegaconf import DictConfig, ListConfig, OmegaConf
 
 from emg2qwerty import transforms, utils
+from emg2qwerty.craig import CRAIGCallback
 from emg2qwerty.transforms import Transform
 
 
@@ -90,9 +91,35 @@ def main(config: DictConfig):
     callback_configs = config.get("callbacks", [])
     callbacks = [instantiate(cfg) for cfg in callback_configs]
 
+    trainer_kwargs = OmegaConf.to_container(config.trainer, resolve=True)
+    assert isinstance(trainer_kwargs, dict)
+
+    craig_cfg = config.get("craig", None)
+    if craig_cfg is not None and craig_cfg.get("enabled", False):
+        log.info(f"Enabling CRAIG callback: {craig_cfg}")
+        callbacks.append(
+            CRAIGCallback(
+                method=craig_cfg.method,
+                subset_fraction=craig_cfg.subset_fraction,
+                warmup_epochs=craig_cfg.warmup_epochs,
+                select_every_n_epochs=craig_cfg.select_every_n_epochs,
+                grad_mode=craig_cfg.grad_mode,
+                proj_dim=craig_cfg.proj_dim,
+                normalize_weights=craig_cfg.normalize_weights,
+                weight_clip_max=craig_cfg.get("weight_clip_max", 3.0),
+                use_weights=craig_cfg.get("use_weights", True),
+                warmup_cer_threshold=craig_cfg.get("warmup_cer_threshold", None),
+                save_warmup_checkpoint=craig_cfg.save_warmup_checkpoint,
+                eval_batch_size=craig_cfg.eval_batch_size,
+                seed=config.seed,
+            )
+        )
+        datamodule._reload_train_dataloader = True
+        trainer_kwargs["reload_dataloaders_every_n_epochs"] = 1
+
     # Initialize trainer
     trainer = pl.Trainer(
-        **config.trainer,
+        **trainer_kwargs,
         callbacks=callbacks,
     )
 
@@ -100,6 +127,11 @@ def main(config: DictConfig):
         # Check if a past checkpoint exists to resume training from
         checkpoint_dir = Path.cwd().joinpath("checkpoints")
         resume_from_checkpoint = utils.get_last_checkpoint(checkpoint_dir)
+        if resume_from_checkpoint is None and config.get("resume_checkpoint") is not None:
+            resume_path = Path(config.resume_checkpoint)
+            if not resume_path.is_absolute():
+                resume_path = Path(working_dir).joinpath(resume_path)
+            resume_from_checkpoint = resume_path
         if resume_from_checkpoint is not None:
             log.info(f"Resuming training from checkpoint {resume_from_checkpoint}")
 

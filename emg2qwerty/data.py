@@ -511,10 +511,14 @@ class WindowedEMGDataset(torch.utils.data.Dataset):
 
     @staticmethod
     def collate(
-        samples: Sequence[tuple[torch.Tensor, torch.Tensor]]
+        samples: Sequence[
+            tuple[torch.Tensor, torch.Tensor]
+            | tuple[torch.Tensor, torch.Tensor, float]
+        ]
     ) -> dict[str, torch.Tensor]:
         """Collates a list of samples into a padded batch of inputs and targets.
-        Each input sample in the list should be a tuple of (input, target) tensors.
+        Each input sample in the list should be a tuple of (input, target) tensors,
+        or (input, target, sample_weight) when using weighted subset training (e.g. CRAIG).
         Also returns the lengths of unpadded inputs and targets for use in loss
         functions such as CTC or RNN-T.
 
@@ -535,9 +539,40 @@ class WindowedEMGDataset(torch.utils.data.Dataset):
             [len(target) for target in targets], dtype=torch.int32
         )
 
-        return {
+        batch: dict[str, torch.Tensor] = {
             "inputs": input_batch,
             "targets": target_batch,
             "input_lengths": input_lengths,
             "target_lengths": target_lengths,
         }
+        if len(samples) > 0 and len(samples[0]) == 3:
+            batch["sample_weights"] = torch.as_tensor(
+                [float(sample[2]) for sample in samples], dtype=torch.float32
+            )
+        return batch
+
+
+class WeightedSubsetDataset(torch.utils.data.Dataset):
+    """Wraps a base dataset with selected sample indices and per-sample weights
+    (e.g., CRAIG coreset representatives and their normalized cluster weights)."""
+
+    def __init__(
+        self,
+        dataset: torch.utils.data.Dataset,
+        indices: Sequence[int],
+        weights: Sequence[float],
+    ) -> None:
+        if len(indices) != len(weights):
+            raise ValueError(
+                f"indices ({len(indices)}) and weights ({len(weights)}) must match"
+            )
+        self.dataset = dataset
+        self.indices = [int(i) for i in indices]
+        self.weights = [float(w) for w in weights]
+
+    def __len__(self) -> int:
+        return len(self.indices)
+
+    def __getitem__(self, idx: int) -> tuple[torch.Tensor, torch.Tensor, float]:
+        emg, labels = self.dataset[self.indices[idx]]
+        return emg, labels, self.weights[idx]

@@ -12,15 +12,32 @@ seed: 1501
 batch_size: 32
 num_workers: 4  # Number of workers for dataloading
 train: True  # Whether to train or only run validation and test
-checkpoint: null  # Optional path to checkpoint file
+checkpoint: null  # Optional path to checkpoint file (weights only)
+resume_checkpoint: null  # Optional path to resume full trainer state (e.g. warmup ckpt)
 monitor_metric: val/CER
 monitor_mode: min
+
+craig:
+  enabled: False
+  method: craig  # 'craig' or 'random'
+  subset_fraction: 0.25  # Fraction of training windows selected after warmup
+  warmup_epochs: 15  # Full-data warmup epochs before CRAIG activates
+  select_every_n_epochs: 5  # Re-select coreset every N epochs
+  grad_mode: last_layer_proj  # 'last_layer_proj' or 'bias'
+  proj_dim: 16  # JL projection dim for last-layer weight gradients
+  normalize_weights: True  # Keep average sample weight == 1.0
+  weight_clip_max: 3.0  # Cap extreme cluster weights to prevent CTC spikes (null to disable)
+  use_weights: True  # Set False for unweighted CRAIG ablation
+  warmup_cer_threshold: null  # Optional val/CER ceiling (e.g. 80.0) before CRAIG activates
+  save_warmup_checkpoint: True  # Save reusable checkpoint at end of warmup
+  eval_batch_size: null  # Defaults to batch_size when null
 
 trainer:
   accelerator: gpu
   devices: 1
   num_nodes: 1
   max_epochs: 150
+  gradient_clip_val: null
   default_root_dir: ${hydra:runtime.output_dir}
 
 callbacks:
