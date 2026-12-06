@@ -709,7 +709,7 @@ class CNNRNNModule(pl.LightningModule):
             CNNRNNEncoder(
                 num_features=num_features,
             ),
-            nn.Linear(hidden_features, num_features),
+            # nn.Linear(hidden_features, num_features),
             # (T, N, num_classes)
             nn.Linear(num_features, charset().num_classes),
             nn.LogSoftmax(dim=-1),
