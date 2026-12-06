@@ -6,6 +6,7 @@
 
 from collections.abc import Sequence
 
+import math
 import torch
 from torch import nn
 
@@ -306,14 +307,17 @@ class RNNEncoder(nn.Module):
 
     def forward(self, inputs: torch.Tensor) -> torch.Tensor:
         
-        if not self.training:
-            # Disable cuDNN for inference on longe sequences to avoid cuDNN's time-step limit
-            with torch.backends.cudnn.flags(enabled=False):
-                outputs, _ = self.rnn(inputs)
-        else:
-            # Inputs: (T, N, num_features)
-            # Outputs: (T, N, hidden_size)
+        # Inputs: (T, N, num_features)
+        # Outputs: (T, N, num_features)
+        use_cudnn = (
+            self.training
+            or not inputs.is_cuda
+            or inputs.size(0)
+            <= torch.cuda.get_device_properties(inputs.device).max_grid_size[1]
+        )
+        with torch.backends.cudnn.flags(enabled=use_cudnn):
             outputs, _ = self.rnn(inputs)
+
         return outputs
 
 class LSTMEncoder(nn.Module):
@@ -343,14 +347,17 @@ class LSTMEncoder(nn.Module):
 
     def forward(self, inputs: torch.Tensor) -> torch.Tensor:
 
-        if not self.training:
-            # Disable cuDNN for inference on longe sequences to avoid cuDNN's time-step limit
-            with torch.backends.cudnn.flags(enabled=False):
-                outputs, _ = self.lstm(inputs)
-        else:
-            # Inputs: (T, N, num_features)
-            # Outputs: (T, N, hidden_size)
+        # Inputs: (T, N, num_features)
+        # Outputs: (T, N, num_features)
+        use_cudnn = (
+            self.training
+            or not inputs.is_cuda
+            or inputs.size(0)
+            <= torch.cuda.get_device_properties(inputs.device).max_grid_size[1]
+        )
+        with torch.backends.cudnn.flags(enabled=use_cudnn):
             outputs, _ = self.lstm(inputs)
+
         return outputs
 
 class GRUEncoder(nn.Module):
@@ -380,16 +387,69 @@ class GRUEncoder(nn.Module):
 
     def forward(self, inputs: torch.Tensor) -> torch.Tensor:
 
-        if not self.training:
-            # Disable cuDNN for inference on longe sequences to avoid cuDNN's time-step limit
-            with torch.backends.cudnn.flags(enabled=False):
-                print(inputs.shape)
-                outputs, _ = self.gru(inputs)
-        else:
-            # Inputs: (T, N, num_features)
-            # Outputs: (T, N, hidden_size)
+        # Inputs: (T, N, num_features)
+        # Outputs: (T, N, num_features)
+        use_cudnn = (
+            self.training
+            or not inputs.is_cuda
+            or inputs.size(0)
+            <= torch.cuda.get_device_properties(inputs.device).max_grid_size[1]
+        )
+        with torch.backends.cudnn.flags(enabled=use_cudnn):
             outputs, _ = self.gru(inputs)
+
         return outputs
+
+class CNNRNNEncoder(nn.Module):
+    def __init__(
+        self,
+        num_features: int = 768,
+        cnn_channels: int = 384,
+        rnn_hidden: int = 384,
+        rnn_layers: int = 2,
+        dropout: float = 0.2,
+    ) -> None:
+        super().__init__()
+        # 1. Local temporal feature extractor (preserves T if stride=1, or downsamples if stride=2)
+        self.cnn = nn.Sequential(
+            nn.Conv1d(num_features, cnn_channels, kernel_size=5, padding=2, stride=1),
+            nn.BatchNorm1d(cnn_channels),
+            nn.GELU(),
+            nn.Dropout(dropout),
+            nn.Conv1d(cnn_channels, cnn_channels, kernel_size=5, padding=2, stride=1),
+            nn.BatchNorm1d(cnn_channels),
+            nn.GELU(),
+        )
+        # 2. Sequential context encoder
+        self.rnn = nn.GRU(
+            input_size=cnn_channels,
+            hidden_size=rnn_hidden,
+            num_layers=rnn_layers,
+            dropout=dropout if rnn_layers > 1 else 0.0,
+        )
+        # 3. Project back to num_features (768) for CTC head
+        self.out_proj = nn.Linear(rnn_hidden, num_features)
+
+    def forward(self, inputs: torch.Tensor) -> torch.Tensor:
+        # inputs: (T, N, 768) -> (N, 768, T) for Conv1d
+        x = inputs.permute(1, 2, 0)
+        x = self.cnn(x)
+
+        # (N, cnn_channels, T') -> (T', N, cnn_channels) for GRU
+        x = x.permute(2, 0, 1)
+
+        # Inputs: (T, N, num_features)
+        # Outputs: (T, N, num_features)
+        use_cudnn = (
+            self.training
+            or not inputs.is_cuda
+            or inputs.size(0)
+            <= torch.cuda.get_device_properties(inputs.device).max_grid_size[1]
+        )
+        with torch.backends.cudnn.flags(enabled=use_cudnn):
+            outputs, _ = self.rnn(inputs)
+
+        return self.out_proj(outputs)
 
 class TransformerEncoder(nn.Module):
     """
@@ -403,34 +463,175 @@ class TransformerEncoder(nn.Module):
 
     def __init__(
         self,
-        input_dim: int,
-        d_model: int,
-        nhead: int,
-        num_layers,
-        dim_feedforward: int,
+        num_features: int,
+        d_model: int = 416,
+        nhead: int = 8,
+        num_layers: int = 2,
+        dim_feedforward: int = 1664,
+        attn_window: int = 200,
     ) -> None:
         super().__init__()
 
+        self.attn_window = attn_window
+        self.in_proj = nn.Linear(num_features, d_model)
+        self.pos_enc = SinusoidalPositionalEncoding(d_model)
+
+        # define the encoder layer
         layer = nn.TransformerEncoderLayer(
             d_model=d_model,
             nhead=nhead,
             dim_feedforward=dim_feedforward,
             batch_first=False,
+            activation="gelu",
+            batch_first=False,  # matches (T, N, D)
+            norm_first=True,    # Pre-LN stabilizes CTC training
         )
 
+        # pass the layer into the encoder which specifies # of layers
         transformer_encoder = nn.TransformerEncoder(
             encoder_layer=layer,
             num_layers=num_layers,
         )
 
+        # reset layer parameters so that the layers have different initializations
+        self._reset_layer_parameters()
+
+        # define output projection
+        self.out_proj = nn.Linear(d_model, num_features)
+
+    def _reset_layer_parameters(self) -> None:
+        # Re-runs PyTorch's native per-submodule initialization independently per layer
+        for layer in self.encoder.layers:
+            layer.self_attn._reset_parameters()
+            layer.linear1.reset_parameters()
+            layer.linear2.reset_parameters()
+            layer.norm1.reset_parameters()
+            layer.norm2.reset_parameters()
+
+    def _local_mask(self, T: int, device: torch.device) -> torch.Tensor:
+        # nn.TransformerEncoder boolean mask: True = masked out, False = attend
+        idx = torch.arange(T, device=device)
+        return (idx.unsqueeze(0) - idx.unsqueeze(1)).abs() > self.attn_window
+
     def forward(self, inputs: torch.Tensor) -> torch.Tensor:
 
-        if not self.training:
-            # Disable cuDNN for inference on longe sequences to avoid cuDNN's time-step limit
-            with torch.backends.cudnn.flags(enabled=False):
-                outputs, _ = self.gru(inputs)
-        else:
-            # Inputs: (T, N, num_features)
-            # Outputs: (T, N, hidden_size)
-            outputs, _ = self.gru(inputs)
-        return outputs
+        # Input: (T, N, num_features)
+        # In Proj: (T, N, d_model)
+        # Pos enc: (T, N, d_model)
+        # Transformer enc: (T, N, d_model)
+        # Out Proj: (T, N, num_features)
+
+        x = self.pos_enc(self.in_proj(inputs))
+        mask = self._local_mask(x.size(0), x.device) if self.attn_window else None
+        x = self.encoder(x, mask=mask)
+        self.out_proj(x)
+        return self.out_proj(x)
+        
+class SinusoidalPositionalEncoding(nn.Module):
+    def __init__(self, d_model: int, max_len: int = 100_000) -> None:
+        super().__init__()
+
+        # Create column vector of frame indices [0, 1, ..., max_len - 1] with shape (max_len, 1)
+        position = torch.arange(max_len).unsqueeze(1)
+
+        # Compute wavelength scaling factors 1 / (10000^(2i / d_model)) in log-space for numerical stability;
+        # shape is (d_model // 2,) covering even feature indices [0, 2, 4, ...]
+        div_term = torch.exp(
+            torch.arange(0, d_model, 2) * (-math.log(10000.0) / d_model)
+        )
+
+        # Allocate empty positional encoding table with shape (T=max_len, N=1, D=d_model)
+        # so the middle dimension broadcasts cleanly across any batch size N
+        pe = torch.zeros(max_len, 1, d_model)
+
+        # Fill even feature dimensions (0, 2, 4, ...) with sin(pos / 10000^(2i/d_model))
+        pe[:, 0, 0::2] = torch.sin(position * div_term)
+
+        # Fill odd feature dimensions (1, 3, 5, ...) with cos(pos / 10000^(2i/d_model))
+        pe[:, 0, 1::2] = torch.cos(position * div_term)
+
+        # Register `pe` as a non-trainable buffer so it moves to GPU with `.to(device)`
+        # Saves in checkpoints, without being updated by the optimizer
+        self.register_buffer("pe", pe)
+
+    def forward(self, x:torch.Tensor) -> torch.Tensor:
+
+        # x: (T, N, D)
+        # broadcast-add across the batch dimension N
+        return x + self.pe[:x.size(0)]
+
+class TransformerEncoder(nn.Module):
+    """
+
+    Args:
+        num_features (int): ``num_features`` for an input of shape
+            (T, N, num_features).
+        hidden_size (int): The number of features in the hidden state of the RNN.
+        num_layers (int): Number of recurrent layers.
+    """
+
+    def __init__(
+        self,
+        num_features: int,
+        d_model: int = 416,
+        nhead: int = 8,
+        num_layers: int = 2,
+        dim_feedforward: int = 1664,
+        attn_window: int = 200,
+    ) -> None:
+        super().__init__()
+
+        self.attn_window = attn_window
+        self.in_proj = nn.Linear(num_features, d_model)
+        self.pos_enc = SinusoidalPositionalEncoding(d_model)
+
+        # define the encoder layer
+        layer = nn.TransformerEncoderLayer(
+            d_model=d_model,
+            nhead=nhead,
+            dim_feedforward=dim_feedforward,
+            batch_first=False,
+            activation="gelu",
+            batch_first=False,  # matches (T, N, D)
+            norm_first=True,    # Pre-LN stabilizes CTC training
+        )
+
+        # pass the layer into the encoder which specifies # of layers
+        transformer_encoder = nn.TransformerEncoder(
+            encoder_layer=layer,
+            num_layers=num_layers,
+        )
+
+        # reset layer parameters so that the layers have different initializations
+        self._reset_layer_parameters()
+
+        # define output projection
+        self.out_proj = nn.Linear(d_model, num_features)
+
+    def _reset_layer_parameters(self) -> None:
+        # Re-runs PyTorch's native per-submodule initialization independently per layer
+        for layer in self.encoder.layers:
+            layer.self_attn._reset_parameters()
+            layer.linear1.reset_parameters()
+            layer.linear2.reset_parameters()
+            layer.norm1.reset_parameters()
+            layer.norm2.reset_parameters()
+
+    def _local_mask(self, T: int, device: torch.device) -> torch.Tensor:
+        # nn.TransformerEncoder boolean mask: True = masked out, False = attend
+        idx = torch.arange(T, device=device)
+        return (idx.unsqueeze(0) - idx.unsqueeze(1)).abs() > self.attn_window
+
+    def forward(self, inputs: torch.Tensor) -> torch.Tensor:
+
+        # Input: (T, N, num_features)
+        # In Proj: (T, N, d_model)
+        # Pos enc: (T, N, d_model)
+        # Transformer enc: (T, N, d_model)
+        # Out Proj: (T, N, num_features)
+
+        x = self.pos_enc(self.in_proj(inputs))
+        mask = self._local_mask(x.size(0), x.device) if self.attn_window else None
+        x = self.encoder(x, mask=mask)
+        self.out_proj(x)
+        return self.out_proj(x)
