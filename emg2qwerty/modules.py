@@ -437,14 +437,13 @@ class CNNRNNEncoder(nn.Module):
 
         # Inputs: (T, N, num_features)
         # Outputs: (T, N, num_features)
-        use_cudnn = (
-            self.training
-            or not inputs.is_cuda
-            or inputs.size(0)
-            <= torch.cuda.get_device_properties(inputs.device).max_grid_size[1]
-        )
-        with torch.backends.cudnn.flags(enabled=use_cudnn):
-            outputs, _ = self.rnn(inputs)
+        MAX_CUDNN_SEQ_LEN = 65535
+
+        if x.is_cuda and x.size(0) > MAX_CUDNN_SEQ_LEN:
+            with torch.backends.cudnn.flags(enabled=False):
+                outputs, _ = self.rnn(x)
+        else:
+            outputs, _ = self.rnn(x)
 
         return self.out_proj(outputs)
         
