@@ -407,7 +407,6 @@ class CNNRNNEncoder(nn.Module):
         cnn_channels: int = 384,
         rnn_hidden: int = 384,
         rnn_layers: int = 2,
-        dropout: float = 0.2,
     ) -> None:
         super().__init__()
         # 1. Local temporal feature extractor (preserves T if stride=1, or downsamples if stride=2)
@@ -415,7 +414,6 @@ class CNNRNNEncoder(nn.Module):
             nn.Conv1d(num_features, cnn_channels, kernel_size=5, padding=2, stride=1),
             nn.BatchNorm1d(cnn_channels),
             nn.GELU(),
-            nn.Dropout(dropout),
             nn.Conv1d(cnn_channels, cnn_channels, kernel_size=5, padding=2, stride=1),
             nn.BatchNorm1d(cnn_channels),
             nn.GELU(),
@@ -425,7 +423,6 @@ class CNNRNNEncoder(nn.Module):
             input_size=cnn_channels,
             hidden_size=rnn_hidden,
             num_layers=rnn_layers,
-            dropout=dropout if rnn_layers > 1 else 0.0,
         )
         # 3. Project back to num_features (768) for CTC head
         self.out_proj = nn.Linear(rnn_hidden, num_features)
@@ -450,99 +447,38 @@ class CNNRNNEncoder(nn.Module):
             outputs, _ = self.rnn(inputs)
 
         return self.out_proj(outputs)
-
-class TransformerEncoder(nn.Module):
-    """
-
-    Args:
-        num_features (int): ``num_features`` for an input of shape
-            (T, N, num_features).
-        hidden_size (int): The number of features in the hidden state of the RNN.
-        num_layers (int): Number of recurrent layers.
-    """
-
-    def __init__(
-        self,
-        num_features: int,
-        d_model: int = 416,
-        nhead: int = 8,
-        num_layers: int = 2,
-        dim_feedforward: int = 1664,
-        attn_window: int = 200,
-    ) -> None:
-        super().__init__()
-
-        self.attn_window = attn_window
-        self.in_proj = nn.Linear(num_features, d_model)
-        self.pos_enc = SinusoidalPositionalEncoding(d_model)
-
-        # define the encoder layer
-        layer = nn.TransformerEncoderLayer(
-            d_model=d_model,
-            nhead=nhead,
-            dim_feedforward=dim_feedforward,
-            batch_first=False,
-            activation="gelu",
-            batch_first=False,  # matches (T, N, D)
-            norm_first=True,    # Pre-LN stabilizes CTC training
-        )
-
-        # pass the layer into the encoder which specifies # of layers
-        transformer_encoder = nn.TransformerEncoder(
-            encoder_layer=layer,
-            num_layers=num_layers,
-        )
-
-        # reset layer parameters so that the layers have different initializations
-        self._reset_layer_parameters()
-
-        # define output projection
-        self.out_proj = nn.Linear(d_model, num_features)
-
-    def _reset_layer_parameters(self) -> None:
-        # Re-runs PyTorch's native per-submodule initialization independently per layer
-        for layer in self.encoder.layers:
-            layer.self_attn._reset_parameters()
-            layer.linear1.reset_parameters()
-            layer.linear2.reset_parameters()
-            layer.norm1.reset_parameters()
-            layer.norm2.reset_parameters()
-
-    def _local_mask(self, T: int, device: torch.device) -> torch.Tensor:
-        # nn.TransformerEncoder boolean mask: True = masked out, False = attend
-        idx = torch.arange(T, device=device)
-        return (idx.unsqueeze(0) - idx.unsqueeze(1)).abs() > self.attn_window
-
-    def forward(self, inputs: torch.Tensor) -> torch.Tensor:
-
-        # Input: (T, N, num_features)
-        # In Proj: (T, N, d_model)
-        # Pos enc: (T, N, d_model)
-        # Transformer enc: (T, N, d_model)
-        # Out Proj: (T, N, num_features)
-
-        x = self.pos_enc(self.in_proj(inputs))
-        mask = self._local_mask(x.size(0), x.device) if self.attn_window else None
-        x = self.encoder(x, mask=mask)
-        self.out_proj(x)
-        return self.out_proj(x)
         
 class SinusoidalPositionalEncoding(nn.Module):
     def __init__(self, d_model: int, max_len: int = 100_000) -> None:
         super().__init__()
+        self.d_model = d_model
 
-        # Create column vector of frame indices [0, 1, ..., max_len - 1] with shape (max_len, 1)
-        position = torch.arange(max_len).unsqueeze(1)
+        # Build the initial positional encoding table of length `max_len`
+        pe = self._build_pe(max_len)
+
+        # Register `pe` as a non-trainable buffer so it moves to GPU with `.to(device)`
+        # Saves in checkpoints, without being updated by the optimizer
+        self.register_buffer("pe", pe)
+
+    def _build_pe(
+        self,
+        length: int,
+        device: torch.device | None = None,
+        dtype: torch.dtype | None = None,
+    ) -> torch.Tensor:
+        # Create column vector of frame indices [0, 1, ..., length - 1] with shape (length, 1)
+        position = torch.arange(length, device=device, dtype=torch.float32).unsqueeze(1)
 
         # Compute wavelength scaling factors 1 / (10000^(2i / d_model)) in log-space for numerical stability;
         # shape is (d_model // 2,) covering even feature indices [0, 2, 4, ...]
         div_term = torch.exp(
-            torch.arange(0, d_model, 2) * (-math.log(10000.0) / d_model)
+            torch.arange(0, self.d_model, 2, device=device, dtype=torch.float32)
+            * (-math.log(10000.0) / self.d_model)
         )
 
-        # Allocate empty positional encoding table with shape (T=max_len, N=1, D=d_model)
+        # Allocate empty positional encoding table with shape (T=length, N=1, D=d_model)
         # so the middle dimension broadcasts cleanly across any batch size N
-        pe = torch.zeros(max_len, 1, d_model)
+        pe = torch.zeros(length, 1, self.d_model, device=device, dtype=torch.float32)
 
         # Fill even feature dimensions (0, 2, 4, ...) with sin(pos / 10000^(2i/d_model))
         pe[:, 0, 0::2] = torch.sin(position * div_term)
@@ -550,13 +486,14 @@ class SinusoidalPositionalEncoding(nn.Module):
         # Fill odd feature dimensions (1, 3, 5, ...) with cos(pos / 10000^(2i/d_model))
         pe[:, 0, 1::2] = torch.cos(position * div_term)
 
-        # Register `pe` as a non-trainable buffer so it moves to GPU with `.to(device)`
-        # Saves in checkpoints, without being updated by the optimizer
-        self.register_buffer("pe", pe)
+        return pe.to(dtype=dtype) if dtype is not None else pe
 
-    def forward(self, x:torch.Tensor) -> torch.Tensor:
-
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
         # x: (T, N, D)
+        # Dynamically extend `self.pe` if an unwindowed test session exceeds `max_len`
+        if x.size(0) > self.pe.size(0):
+            self.pe = self._build_pe(x.size(0), device=x.device, dtype=x.dtype)
+
         # broadcast-add across the batch dimension N
         return x + self.pe[:x.size(0)]
 
@@ -590,16 +527,16 @@ class TransformerEncoder(nn.Module):
             d_model=d_model,
             nhead=nhead,
             dim_feedforward=dim_feedforward,
-            batch_first=False,
             activation="gelu",
             batch_first=False,  # matches (T, N, D)
             norm_first=True,    # Pre-LN stabilizes CTC training
         )
 
         # pass the layer into the encoder which specifies # of layers
-        transformer_encoder = nn.TransformerEncoder(
+        self.encoder = nn.TransformerEncoder(
             encoder_layer=layer,
             num_layers=num_layers,
+            enable_nested_tensor=False,
         )
 
         # reset layer parameters so that the layers have different initializations
@@ -623,15 +560,33 @@ class TransformerEncoder(nn.Module):
         return (idx.unsqueeze(0) - idx.unsqueeze(1)).abs() > self.attn_window
 
     def forward(self, inputs: torch.Tensor) -> torch.Tensor:
+        # inputs: (T, N, num_features)
+        x = self.in_proj(inputs)  # DO NOT call self.pos_enc here!
+        T = x.size(0)
 
-        # Input: (T, N, num_features)
-        # In Proj: (T, N, d_model)
-        # Pos enc: (T, N, d_model)
-        # Transformer enc: (T, N, d_model)
-        # Out Proj: (T, N, num_features)
+        chunk_size = 626
+        if not self.attn_window or T <= chunk_size:
+            x = self.pos_enc(x)
+            mask = self._local_mask(T, x.device) if self.attn_window else None
+            return self.out_proj(self.encoder(x, mask=mask))
 
-        x = self.pos_enc(self.in_proj(inputs))
-        mask = self._local_mask(x.size(0), x.device) if self.attn_window else None
-        x = self.encoder(x, mask=mask)
-        self.out_proj(x)
-        return self.out_proj(x)
+        overlap = self.attn_window  # 200
+        step = chunk_size - 2 * overlap  # 226
+        outputs = []
+        for start in range(0, T, step):
+            win_start = max(0, start - overlap)
+            win_end = min(T, start + step + overlap)
+
+            # Reset positional encoding to [0, chunk_len) on EVERY chunk!
+            chunk = self.pos_enc(x[win_start:win_end])
+            mask = self._local_mask(chunk.size(0), x.device)
+            encoded = self.encoder(chunk, mask=mask)
+
+            core_start = start - win_start
+            core_end = min(T, start + step) - win_start
+            outputs.append(encoded[core_start:core_end])
+
+            if start + step >= T:
+                break
+
+        return self.out_proj(torch.cat(outputs, dim=0))

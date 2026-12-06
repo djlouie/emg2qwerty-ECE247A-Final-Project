@@ -22,6 +22,7 @@ from emg2qwerty.charset import charset
 from emg2qwerty.data import LabelData, WindowedEMGDataset
 from emg2qwerty.metrics import CharacterErrorRates
 from emg2qwerty.modules import (
+    CNNRNNEncoder,
     MultiBandRotationInvariantMLP,
     SpectrogramNorm,
     TDSConvEncoder,
@@ -705,10 +706,8 @@ class CNNRNNModule(pl.LightningModule):
             ),
             # (T, N, num_features)
             nn.Flatten(start_dim=2),
-            GRUEncoder(
+            CNNRNNEncoder(
                 num_features=num_features,
-                hidden_size=hidden_features,
-                num_layers=2,
             ),
             nn.Linear(hidden_features, num_features),
             # (T, N, num_classes)
@@ -840,8 +839,6 @@ class TransformerModule(pl.LightningModule):
             nn.Flatten(start_dim=2),
             TransformerEncoder(
                 num_features=num_features,
-                hidden_size=hidden_features,
-                num_layers=2,
             ),
 
             # (T, N, num_classes)
