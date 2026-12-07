@@ -1,6 +1,0 @@
-- user=single_user
-- checkpoint="/mnt/c/Users/dylan/Documents/GitHub/emg2qwerty-ECE247A-Final-Project/logs/2026-12-04/04-00-20/checkpoints/epoch=38-step=4680.ckpt"
-- train=False
-- trainer.accelerator=gpu
-- decoder=ctc_greedy
-- model=lstm
