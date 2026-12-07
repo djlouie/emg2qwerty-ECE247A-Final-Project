@@ -7,11 +7,13 @@
 import logging
 import os
 import pprint
+import json
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 import hydra
+from hydra.core.hydra_config import HydraConfig
 import pytorch_lightning as pl
 from hydra.utils import get_original_cwd, instantiate
 from omegaconf import DictConfig, ListConfig, OmegaConf
@@ -136,6 +138,30 @@ def main(config: DictConfig):
     }
     pprint.pprint(results, sort_dicts=False)
 
+    # Also log to emg2qwerty.log and write a clean JSON summary in the run's Hydra folder
+    log.info(f"Final Results:\n{pprint.pformat(results, sort_dicts=False)}")
+
+    train_lr = float(config.optimizer.lr)
+    if config.checkpoint is not None:
+        train_cfg_path = Path(config.checkpoint).parent.parent / "hydra_configs" / "config.yaml"
+        if train_cfg_path.exists():
+            train_cfg = OmegaConf.load(train_cfg_path)
+            train_lr = float(train_cfg.optimizer.lr)
+
+    summary = {
+        "model": config.module._target_.split(".")[-1],
+        "decoder": config.decoder._target_.split(".")[-1],
+        "lr": train_lr,
+        "seed": int(config.seed),
+        "total_params": total_params,
+        "trainable_params": trainable_params,
+        "checkpoint": str(config.checkpoint) if config.checkpoint else trainer.checkpoint_callback.best_model_path,
+        **(val_metrics[0] if val_metrics else {}),
+        **(test_metrics[0] if test_metrics else {}),
+    }
+    output_dir = Path(HydraConfig.get().runtime.output_dir)
+    with open(output_dir / "results.json", "w") as f:
+        json.dump(summary, f, indent=2)
 
 if __name__ == "__main__":
     OmegaConf.register_new_resolver("cpus_per_task", utils.cpus_per_task)

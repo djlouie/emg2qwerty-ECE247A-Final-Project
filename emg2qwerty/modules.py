@@ -312,8 +312,7 @@ class RNNEncoder(nn.Module):
         use_cudnn = (
             self.training
             or not inputs.is_cuda
-            or inputs.size(0)
-            <= torch.cuda.get_device_properties(inputs.device).max_grid_size[1]
+            or inputs.size(0) <= 65535
         )
         with torch.backends.cudnn.flags(enabled=use_cudnn):
             outputs, _ = self.rnn(inputs)
@@ -352,8 +351,7 @@ class LSTMEncoder(nn.Module):
         use_cudnn = (
             self.training
             or not inputs.is_cuda
-            or inputs.size(0)
-            <= torch.cuda.get_device_properties(inputs.device).max_grid_size[1]
+            or inputs.size(0) <= 65535
         )
         with torch.backends.cudnn.flags(enabled=use_cudnn):
             outputs, _ = self.lstm(inputs)
@@ -392,8 +390,7 @@ class GRUEncoder(nn.Module):
         use_cudnn = (
             self.training
             or not inputs.is_cuda
-            or inputs.size(0)
-            <= torch.cuda.get_device_properties(inputs.device).max_grid_size[1]
+            or inputs.size(0) <= 65535
         )
         with torch.backends.cudnn.flags(enabled=use_cudnn):
             outputs, _ = self.gru(inputs)
