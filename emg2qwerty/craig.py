@@ -24,13 +24,26 @@ import numpy as np
 log = logging.getLogger(__name__)
 
 
-def compute_pairwise_distances(features: np.ndarray) -> np.ndarray:
-    """Compute exact (N, N) pairwise Euclidean distance matrix in float32."""
+def compute_pairwise_distances(
+    features: np.ndarray, metric: str = "euclidean"
+) -> np.ndarray:
+    """Compute exact (N, N) pairwise distance matrix ('euclidean' or 'cosine')."""
     x = np.asarray(features, dtype=np.float32)
-    sq_norms = np.sum(x * x, axis=1, dtype=np.float32)
-    dist_sq = sq_norms[:, None] + sq_norms[None, :] - 2.0 * (x @ x.T)
-    np.maximum(dist_sq, 0.0, out=dist_sq)
-    dist = np.sqrt(dist_sq, dtype=np.float32)
+    if metric == "euclidean":
+        sq_norms = np.sum(x * x, axis=1, dtype=np.float32)
+        dist_sq = sq_norms[:, None] + sq_norms[None, :] - 2.0 * (x @ x.T)
+        np.maximum(dist_sq, 0.0, out=dist_sq)
+        dist = np.sqrt(dist_sq, dtype=np.float32)
+    elif metric == "cosine":
+        norms = np.linalg.norm(x, axis=1, keepdims=True)
+        x_norm = x / np.maximum(norms, 1e-12)
+        cos_sim = x_norm @ x_norm.T
+        np.clip(cos_sim, -1.0, 1.0, out=cos_sim)
+        dist = (1.0 - cos_sim).astype(np.float32)
+    else:
+        raise ValueError(
+            f"Unsupported distance metric={metric!r}. Choose 'euclidean' or 'cosine'."
+        )
     np.fill_diagonal(dist, 0.0)
     return dist
 
@@ -41,6 +54,7 @@ def select_craig_subset(
     normalize_weights: bool = True,
     weight_clip_max: float | None = 3.0,
     use_weights: bool = True,
+    distance_metric: str = "euclidean",
 ) -> tuple[np.ndarray, np.ndarray, dict[str, float]]:
     """Select a weighted coreset via Lazy-Greedy Facility Location (CRAIG).
 
@@ -75,7 +89,7 @@ def select_craig_subset(
             "weight_std": 0.0,
         }
 
-    dist = compute_pairwise_distances(gradients)
+    dist = compute_pairwise_distances(gradients, metric=distance_metric)
     d_max = float(dist.max())
     if d_max == 0.0:
         # Degenerate case: all gradient vectors are identical
@@ -291,6 +305,7 @@ class CRAIGCallback(_CALLBACK_BASE):
         select_every_n_epochs: int = 5,
         grad_mode: str = "last_layer_proj",
         proj_dim: int = 16,
+        distance_metric: str = "cosine",
         normalize_weights: bool = True,
         weight_clip_max: float | None = 3.0,
         use_weights: bool = True,
@@ -317,6 +332,7 @@ class CRAIGCallback(_CALLBACK_BASE):
         self.select_every_n_epochs = int(select_every_n_epochs)
         self.grad_mode = grad_mode
         self.proj_dim = int(proj_dim)
+        self.distance_metric = distance_metric
         self.normalize_weights = bool(normalize_weights)
         self.weight_clip_max = (
             float(weight_clip_max) if weight_clip_max is not None else None
@@ -334,9 +350,6 @@ class CRAIGCallback(_CALLBACK_BASE):
         self._history: list[dict[str, Any]] = []
 
     def on_train_start(self, trainer: Any, pl_module: Any) -> None:
-        datamodule = trainer.datamodule
-        datamodule._reload_train_dataloader = True
-
         # Handles warmup_epochs == 0 or resuming directly from a warmup checkpoint
         if (
             self.warmup_cer_threshold is None
@@ -344,6 +357,29 @@ class CRAIGCallback(_CALLBACK_BASE):
         ):
             self._active_start_epoch = trainer.current_epoch
             self._select_and_apply(trainer, pl_module, target_epoch=trainer.current_epoch)
+            # In PL 1.8, FitLoop.on_run_start() calls setup_data() BEFORE on_train_start(),
+            # and skips reload_dataloaders_every_n_epochs on the very first epoch of fit().
+            # Reset immediately so the first resumed epoch uses the subset (not 100% data).
+            if getattr(trainer, "train_dataloader", None) is not None:
+                trainer.reset_train_dataloader(pl_module)
+                fit_loop = getattr(trainer, "fit_loop", None)
+                if fit_loop is not None and hasattr(fit_loop, "setup_data"):
+                    fit_loop.setup_data()
+            trainer.reload_dataloaders_every_n_epochs = 0
+            log.info(
+                f"[CRAIG] Active train_dataloader at start epoch {trainer.current_epoch}: "
+                f"{trainer.num_training_batches} batches"
+            )
+
+    def on_train_epoch_start(self, trainer: Any, pl_module: Any) -> None:
+        # Disarm the one-shot reload flag right after Lightning reloads the loader
+        # so workers stay persistent (no respawning) on non-selection epochs.
+        if getattr(trainer, "reload_dataloaders_every_n_epochs", 0) != 0:
+            trainer.reload_dataloaders_every_n_epochs = 0
+            log.info(
+                f"[CRAIG] Active train_dataloader at epoch {trainer.current_epoch}: "
+                f"{trainer.num_training_batches} batches"
+            )
 
     def on_train_epoch_end(self, trainer: Any, pl_module: Any) -> None:
         completed_epochs = trainer.current_epoch + 1
@@ -406,6 +442,7 @@ class CRAIGCallback(_CALLBACK_BASE):
                 normalize_weights=self.normalize_weights,
                 weight_clip_max=self.weight_clip_max,
                 use_weights=self.use_weights,
+                distance_metric=self.distance_metric,
             )
         else:
             indices, weights, stats = select_random_subset(
@@ -416,6 +453,8 @@ class CRAIGCallback(_CALLBACK_BASE):
         elapsed = time.perf_counter() - t0
 
         datamodule.set_train_subset(indices.tolist(), weights.tolist())
+        # Arm a one-shot DataLoader reload for the upcoming epoch only
+        trainer.reload_dataloaders_every_n_epochs = 1
 
         # Count how many distinct sessions are represented in the chosen subset
         cum_sizes = datamodule.train_eval_dataset.cumulative_sizes
