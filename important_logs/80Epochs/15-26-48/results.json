@@ -1,0 +1,20 @@
+{
+  "model": "TDSConvCTCModule",
+  "model_cfg": "tds_conv_ctc",
+  "decoder": "CTCBeamDecoder",
+  "lr": 0.001,
+  "seed": 1501,
+  "total_params": 5293315,
+  "trainable_params": 5293315,
+  "checkpoint": "/mnt/c/Users/dylan/Documents/GitHub/emg2qwerty-ECE247A-Final-Project/important_logs/80Epochs/14-36-59/checkpoints/epoch=78-step=9480.ckpt",
+  "val/loss": 0.799440324306488,
+  "val/CER": 13.048294067382812,
+  "val/IER": 3.610988140106201,
+  "val/DER": 1.3291980028152466,
+  "val/SER": 8.108108520507812,
+  "test/loss": 0.8652502298355103,
+  "test/CER": 12.210935592651367,
+  "test/IER": 3.760535955429077,
+  "test/DER": 1.2102874517440796,
+  "test/SER": 7.2401123046875
+}

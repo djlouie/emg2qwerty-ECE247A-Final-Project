@@ -1,0 +1,20 @@
+{
+  "model": "TransformerRoPEModule",
+  "model_cfg": "transformer_rope",
+  "decoder": "CTCBeamDecoder",
+  "lr": 0.0005,
+  "seed": 1501,
+  "total_params": 5287619,
+  "trainable_params": 5287619,
+  "checkpoint": "/mnt/c/Users/dylan/Documents/GitHub/emg2qwerty-ECE247A-Final-Project/important_logs/80Epochs/13-48-45/checkpoints/epoch=72-step=8760.ckpt",
+  "val/loss": 0.6533636450767517,
+  "val/CER": 11.5418701171875,
+  "val/IER": 3.234381914138794,
+  "val/DER": 2.193176746368408,
+  "val/SER": 6.114311218261719,
+  "test/loss": 0.6318926811218262,
+  "test/CER": 9.984871864318848,
+  "test/IER": 2.7879836559295654,
+  "test/DER": 0.8428787589073181,
+  "test/SER": 6.35400915145874
+}
