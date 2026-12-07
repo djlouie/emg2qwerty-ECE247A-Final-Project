@@ -9,6 +9,7 @@ from collections.abc import Sequence
 import math
 import torch
 from torch import nn
+import torch.nn.functional as F
 
 
 class SpectrogramNorm(nn.Module):
@@ -319,6 +320,52 @@ class RNNEncoder(nn.Module):
 
         return outputs
 
+class RNNSkipEncoder(nn.Module):
+    """
+
+    Args:
+        num_features (int): ``num_features`` for an input of shape
+            (T, N, num_features).
+        hidden_size (int): The number of features in the hidden state of the RNN.
+        num_layers (int): Number of recurrent layers.
+    """
+
+    def __init__(
+        self,
+        num_features: int,
+        hidden_size: int,
+        num_layers: int = 1,
+    ) -> None:
+        super().__init__()
+
+        self.norm1 = nn.LayerNorm(num_features)
+
+        self.rnn = nn.RNN(
+            input_size=num_features,
+            hidden_size=hidden_size,
+            num_layers=num_layers,
+            batch_first=False,
+        )
+
+        self.out_proj = nn.Linear(hidden_size, num_features)
+        self.norm2 = nn.LayerNorm(num_features)
+
+    def forward(self, inputs: torch.Tensor) -> torch.Tensor:
+
+        x = self.norm1(inputs)
+        
+        # Inputs: (T, N, num_features)
+        # Outputs: (T, N, num_features)
+        use_cudnn = (
+            self.training
+            or not inputs.is_cuda
+            or inputs.size(0) <= 65535
+        )
+        with torch.backends.cudnn.flags(enabled=use_cudnn):
+            outputs, _ = self.rnn(x)
+
+        return self.norm2(inputs + self.out_proj(outputs))
+
 class LSTMEncoder(nn.Module):
     """
 
@@ -357,6 +404,53 @@ class LSTMEncoder(nn.Module):
             outputs, _ = self.lstm(inputs)
 
         return outputs
+
+class LSTMSkipEncoder(nn.Module):
+    """
+
+    Args:
+        num_features (int): ``num_features`` for an input of shape
+            (T, N, num_features).
+        hidden_size (int): The number of features in the hidden state of the RNN.
+        num_layers (int): Number of recurrent layers.
+    """
+
+    def __init__(
+        self,
+        num_features: int,
+        hidden_size: int,
+        num_layers: int = 1,
+    ) -> None:
+        super().__init__()
+
+        self.norm1 = nn.LayerNorm(num_features)
+
+        self.rnn = nn.LSTM(
+            input_size=num_features,
+            hidden_size=hidden_size,
+            num_layers=num_layers,
+            batch_first=False,
+        )
+
+        self.out_proj = nn.Linear(hidden_size, num_features)
+
+        self.norm2 = nn.LayerNorm(num_features)
+
+    def forward(self, inputs: torch.Tensor) -> torch.Tensor:
+            
+        x = self.norm1(inputs)
+        
+        # Inputs: (T, N, num_features)
+        # Outputs: (T, N, num_features)
+        use_cudnn = (
+            self.training
+            or not inputs.is_cuda
+            or inputs.size(0) <= 65535
+        )
+        with torch.backends.cudnn.flags(enabled=use_cudnn):
+            outputs, _ = self.rnn(x)
+
+        return self.norm2(inputs + self.out_proj(outputs))
 
 class GRUEncoder(nn.Module):
     """
@@ -397,12 +491,59 @@ class GRUEncoder(nn.Module):
 
         return outputs
 
+class GRUSkipEncoder(nn.Module):
+    """
+
+    Args:
+        num_features (int): ``num_features`` for an input of shape
+            (T, N, num_features).
+        hidden_size (int): The number of features in the hidden state of the RNN.
+        num_layers (int): Number of recurrent layers.
+    """
+
+    def __init__(
+        self,
+        num_features: int,
+        hidden_size: int,
+        num_layers: int = 1,
+    ) -> None:
+        super().__init__()
+
+        self.norm1 = nn.LayerNorm(num_features)
+
+        self.rnn = nn.GRU(
+            input_size=num_features,
+            hidden_size=hidden_size,
+            num_layers=num_layers,
+            batch_first=False,
+        )
+
+        self.out_proj = nn.Linear(hidden_size, num_features)
+
+        self.norm2 = nn.LayerNorm(num_features)
+
+    def forward(self, inputs: torch.Tensor) -> torch.Tensor:
+                
+        x = self.norm1(inputs)
+        
+        # Inputs: (T, N, num_features)
+        # Outputs: (T, N, num_features)
+        use_cudnn = (
+            self.training
+            or not inputs.is_cuda
+            or inputs.size(0) <= 65535
+        )
+        with torch.backends.cudnn.flags(enabled=use_cudnn):
+            outputs, _ = self.rnn(x)
+
+        return self.norm2(inputs + self.out_proj(outputs))
+
 class CNNRNNEncoder(nn.Module):
     def __init__(
         self,
         num_features: int = 768,
         cnn_channels: int = 384,
-        rnn_hidden: int = 384,
+        rnn_hidden: int = 448,
         rnn_layers: int = 2,
     ) -> None:
         super().__init__()
@@ -443,7 +584,215 @@ class CNNRNNEncoder(nn.Module):
             outputs, _ = self.rnn(x)
 
         return self.out_proj(outputs)
+
+class CNNBiGRUEncoder(nn.Module):
+    def __init__(
+        self,
+        num_features: int = 768,
+        cnn_channels: int = 384,
+        rnn_hidden: int = 248,
+        rnn_layers: int = 2,
+        kernel_size1: int = 5,
+        kernel_size2: int = 5,
+        padding1: int = 2,
+        padding2: int = 2,
+    ) -> None:
+        super().__init__()
+        # 1. Local temporal feature extractor (GroupNorm avoids test-session BN drift)
+        self.cnn = nn.Sequential(
+            nn.Conv1d(num_features, cnn_channels, kernel_size=kernel_size1, padding=padding1, stride=1),
+            nn.GroupNorm(num_groups=32, num_channels=cnn_channels),
+            nn.GELU(),
+            nn.Conv1d(cnn_channels, cnn_channels, kernel_size=kernel_size2, padding=padding2, stride=1),
+            nn.GroupNorm(num_groups=32, num_channels=cnn_channels),
+            nn.GELU(),
+        )
+        # 2. Bidirectional sequential context encoder
+        self.rnn = nn.GRU(
+            input_size=cnn_channels,
+            hidden_size=rnn_hidden,
+            num_layers=rnn_layers,
+            bidirectional=True,
+        )
+        self.norm = nn.LayerNorm(rnn_hidden * 2)
+        # 3. Project back to num_features (768) for CTC head
+        self.out_proj = nn.Linear(rnn_hidden * 2, num_features)
+
+    def forward(self, inputs: torch.Tensor) -> torch.Tensor:
+        # inputs: (T, N, 768) -> (N, 768, T) for Conv1d
+        x = inputs.permute(1, 2, 0)
+        x = self.cnn(x)
+
+        # (N, cnn_channels, T') -> (T', N, cnn_channels) for GRU
+        x = x.permute(2, 0, 1)
+
+        MAX_CUDNN_SEQ_LEN = 65535
+        if x.is_cuda and x.size(0) > MAX_CUDNN_SEQ_LEN:
+            with torch.backends.cudnn.flags(enabled=False):
+                outputs, _ = self.rnn(x)
+        else:
+            outputs, _ = self.rnn(x)
+
+        outputs = self.norm(outputs)
+        return self.out_proj(outputs)
+
+class CNNRNNSkipEncoder(nn.Module):
+    def __init__(
+        self,
+        num_features: int = 768,
+        cnn_channels: int = 384,
+        rnn_hidden: int = 448,
+        rnn_layers: int = 2,
+    ) -> None:
+        super().__init__()
+        # 1. Local temporal feature extractor (preserves T if stride=1, or downsamples if stride=2)
+        self.cnn = nn.Sequential(
+            nn.Conv1d(num_features, cnn_channels, kernel_size=5, padding=2, stride=1),
+            nn.BatchNorm1d(cnn_channels),
+            nn.GELU(),
+            nn.Conv1d(cnn_channels, cnn_channels, kernel_size=5, padding=2, stride=1),
+            nn.BatchNorm1d(cnn_channels),
+            nn.GELU(),
+        )
+        self.cnn_project = nn.Linear(cnn_channels, num_features)
+        self.norm1 = nn.LayerNorm(num_features)
         
+        # 2. Sequential context encoder
+        self.rnn = nn.GRU(
+            input_size=num_features,
+            hidden_size=rnn_hidden,
+            num_layers=rnn_layers,
+        )
+        # 3. Project back to num_features (768) for CTC head
+        self.out_proj = nn.Linear(rnn_hidden, num_features)
+
+        self.norm2 = nn.LayerNorm(num_features)
+
+    def forward(self, inputs: torch.Tensor) -> torch.Tensor:
+        # inputs: (T, N, 768) -> (N, 768, T) for Conv1d
+        x = inputs.permute(1, 2, 0)
+        x = self.cnn(x)  # (N, cnn_channels, T')
+
+        # (N, cnn_channels, T') -> (T', N, cnn_channels) -> (T', N, num_features)
+        x = self.cnn_project(x.permute(2, 0, 1))
+        x = self.norm1(x + inputs)
+
+        # x is already (T', N, num_features) for GRU
+        MAX_CUDNN_SEQ_LEN = 65535
+
+        if x.is_cuda and x.size(0) > MAX_CUDNN_SEQ_LEN:
+            with torch.backends.cudnn.flags(enabled=False):
+                outputs, _ = self.rnn(x)
+        else:
+            outputs, _ = self.rnn(x)
+
+        outputs = self.out_proj(outputs)
+        outputs = self.norm2(outputs + x)
+        return outputs
+
+class CNNLSTMSkipEncoder(nn.Module):
+    def __init__(
+        self,
+        num_features: int = 768,
+        cnn_channels: int = 384,
+        rnn_hidden: int = 448,
+        rnn_layers: int = 2,
+    ) -> None:
+        super().__init__()
+        # 1. Local temporal feature extractor (preserves T if stride=1, or downsamples if stride=2)
+        self.cnn = nn.Sequential(
+            nn.Conv1d(num_features, cnn_channels, kernel_size=5, padding=2, stride=1),
+            nn.BatchNorm1d(cnn_channels),
+            nn.GELU(),
+            nn.Conv1d(cnn_channels, cnn_channels, kernel_size=5, padding=2, stride=1),
+            nn.BatchNorm1d(cnn_channels),
+            nn.GELU(),
+        )
+        self.cnn_project = nn.Linear(cnn_channels, num_features)
+        self.norm1 = nn.LayerNorm(num_features)
+
+        # 2. Sequential context encoder
+        self.rnn = nn.LSTM(
+            input_size=num_features,
+            hidden_size=rnn_hidden,
+            num_layers=rnn_layers,
+        )
+        # 3. Project back to num_features (768) for CTC head
+        self.out_proj = nn.Linear(rnn_hidden, num_features)
+        self.norm2 = nn.LayerNorm(num_features)
+
+    def forward(self, inputs: torch.Tensor) -> torch.Tensor:
+        # inputs: (T, N, 768) -> (N, 768, T) for Conv1d
+        x = inputs.permute(1, 2, 0)
+        x = self.cnn(x)  # (N, cnn_channels, T')
+
+        # (N, cnn_channels, T') -> (T', N, cnn_channels) -> (T', N, num_features)
+        x = self.cnn_project(x.permute(2, 0, 1))
+        x = self.norm1(x + inputs)
+
+        # x is already (T', N, num_features) for GRU
+        MAX_CUDNN_SEQ_LEN = 65535
+
+        if x.is_cuda and x.size(0) > MAX_CUDNN_SEQ_LEN:
+            with torch.backends.cudnn.flags(enabled=False):
+                outputs, _ = self.rnn(x)
+        else:
+            outputs, _ = self.rnn(x)
+
+        outputs = self.out_proj(outputs)
+        outputs = self.norm2(outputs + x)
+        return outputs
+
+class CNNBiGRUSkipEncoder(nn.Module):
+    def __init__(
+        self,
+        num_features: int = 768,
+        cnn_channels: int = 384,
+        rnn_hidden: int = 212,
+        rnn_layers: int = 2,
+        kernel_size1: int = 5,
+        kernel_size2: int = 5,
+        padding1: int = 2,
+        padding2: int = 2,
+    ) -> None:
+        super().__init__()
+        self.cnn = nn.Sequential(
+            nn.Conv1d(num_features, cnn_channels, kernel_size=kernel_size1, padding=padding1, stride=1),
+            nn.GroupNorm(num_groups=32, num_channels=cnn_channels),
+            nn.GELU(),
+            nn.Conv1d(cnn_channels, cnn_channels, kernel_size=kernel_size2, padding=padding2, stride=1),
+            nn.GroupNorm(num_groups=32, num_channels=cnn_channels),
+            nn.GELU(),
+        )
+        self.cnn_project = nn.Linear(cnn_channels, num_features)
+        self.norm1 = nn.LayerNorm(num_features)
+
+        self.rnn = nn.GRU(
+            input_size=num_features,
+            hidden_size=rnn_hidden,
+            num_layers=rnn_layers,
+            bidirectional=True,
+        )
+        self.out_proj = nn.Linear(2 * rnn_hidden, num_features)
+        self.norm2 = nn.LayerNorm(num_features)
+
+    def forward(self, inputs: torch.Tensor) -> torch.Tensor:
+        x = inputs.permute(1, 2, 0)
+        x = self.cnn(x)
+        x = self.cnn_project(x.permute(2, 0, 1))
+        x = self.norm1(x + inputs)
+
+        MAX_CUDNN_SEQ_LEN = 65535
+        if x.is_cuda and x.size(0) > MAX_CUDNN_SEQ_LEN:
+            with torch.backends.cudnn.flags(enabled=False):
+                outputs, _ = self.rnn(x)
+        else:
+            outputs, _ = self.rnn(x)
+
+        outputs = self.out_proj(outputs)
+        outputs = self.norm2(outputs + x)
+        return outputs
+    
 class SinusoidalPositionalEncoding(nn.Module):
     def __init__(self, d_model: int, max_len: int = 100_000) -> None:
         super().__init__()
@@ -586,3 +935,193 @@ class TransformerEncoder(nn.Module):
                 break
 
         return self.out_proj(torch.cat(outputs, dim=0))
+
+class RotaryPositionalEmbedding(nn.Module):
+    """Precomputes and caches cos/sin tables for RoPE."""
+
+    def __init__(self, head_dim: int, base: float = 10000.0) -> None:
+        super().__init__()
+        if head_dim % 2 != 0:
+            raise ValueError(f"head_dim must be even for RoPE, got {head_dim}")
+        inv_freq = 1.0 / (
+            base ** (torch.arange(0, head_dim, 2, dtype=torch.float32) / head_dim)
+        )
+        self.register_buffer("inv_freq", inv_freq, persistent=False)
+        self._seq_len_cached = 0
+        self.register_buffer("cos_cached", torch.empty(0), persistent=False)
+        self.register_buffer("sin_cached", torch.empty(0), persistent=False)
+
+    def _update_cache(self, seq_len: int, device: torch.device, dtype: torch.dtype) -> None:
+        if seq_len <= self._seq_len_cached and self.cos_cached.device == device:
+            return
+        self._seq_len_cached = seq_len
+        t = torch.arange(seq_len, device=device, dtype=self.inv_freq.dtype)
+        freqs = torch.outer(t, self.inv_freq)  # (T, head_dim // 2)
+        emb = torch.cat((freqs, freqs), dim=-1)  # (T, head_dim)
+        # Shape: (1, 1, T, head_dim) for broadcasting over (N, nhead, T, head_dim)
+        self.cos_cached = emb.cos()[None, None, :, :].to(dtype=dtype)
+        self.sin_cached = emb.sin()[None, None, :, :].to(dtype=dtype)
+
+    @staticmethod
+    def _rotate_half(x: torch.Tensor) -> torch.Tensor:
+        x1, x2 = x.chunk(2, dim=-1)
+        return torch.cat((-x2, x1), dim=-1)
+
+    def forward(
+        self, q: torch.Tensor, k: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        # q, k: (N, nhead, T, head_dim)
+        seq_len = q.size(2)
+        self._update_cache(seq_len, q.device, q.dtype)
+        cos = self.cos_cached[:, :, :seq_len, :]
+        sin = self.sin_cached[:, :, :seq_len, :]
+        q_rot = (q * cos) + (self._rotate_half(q) * sin)
+        k_rot = (k * cos) + (self._rotate_half(k) * sin)
+        return q_rot, k_rot
+
+
+class TransformerRoPEEncoderLayer(nn.Module):
+    """Pre-LN Transformer Encoder layer with RoPE and F.scaled_dot_product_attention."""
+
+    def __init__(
+        self,
+        d_model: int,
+        nhead: int,
+        dim_feedforward: int = 1664,
+        dropout: float = 0.1,
+    ) -> None:
+        super().__init__()
+        if d_model % nhead != 0:
+            raise ValueError(f"d_model ({d_model}) must be divisible by nhead ({nhead})")
+
+        self.d_model = d_model
+        self.nhead = nhead
+        self.head_dim = d_model // nhead
+        self.dropout = dropout
+
+        self.norm1 = nn.LayerNorm(d_model)
+        self.qkv_proj = nn.Linear(d_model, 3 * d_model)
+        self.out_proj = nn.Linear(d_model, d_model)
+        self.rope = RotaryPositionalEmbedding(self.head_dim)
+        self.attn_drop = nn.Dropout(dropout)
+
+        self.norm2 = nn.LayerNorm(d_model)
+        self.linear1 = nn.Linear(d_model, dim_feedforward)
+        self.linear2 = nn.Linear(dim_feedforward, d_model)
+        self.ffn_drop = nn.Dropout(dropout)
+
+    def _self_attention(
+        self, x: torch.Tensor, attn_mask: torch.Tensor | None
+    ) -> torch.Tensor:
+        # x: (T, N, D)
+        T, N, D = x.shape
+
+        # (T, N, 3*D) -> (T, N, 3, nhead, head_dim) -> (3, N, nhead, T, head_dim)
+        qkv = self.qkv_proj(x).view(T, N, 3, self.nhead, self.head_dim)
+        q, k, v = qkv.permute(2, 1, 3, 0, 4).unbind(0)
+
+        # Apply RoPE to Q and K only (never V)
+        q, k = self.rope(q, k)
+
+        # Note: F.scaled_dot_product_attention boolean mask uses True = ATTEND, False = MASK OUT
+        attn_out = F.scaled_dot_product_attention(
+            q,
+            k,
+            v,
+            attn_mask=attn_mask,
+            dropout_p=self.dropout if self.training else 0.0,
+            is_causal=False,
+        )  # (N, nhead, T, head_dim)
+
+        # Reshape back to (T, N, D)
+        attn_out = attn_out.permute(2, 0, 1, 3).contiguous().view(T, N, D)
+        return self.attn_drop(self.out_proj(attn_out))
+
+    def _ffn(self, x: torch.Tensor) -> torch.Tensor:
+        return self.ffn_drop(self.linear2(F.gelu(self.linear1(x))))
+
+    def forward(
+        self, x: torch.Tensor, attn_mask: torch.Tensor | None = None
+    ) -> torch.Tensor:
+        # Pre-LN residual blocks
+        x = x + self._self_attention(self.norm1(x), attn_mask=attn_mask)
+        x = x + self._ffn(self.norm2(x))
+        return x
+
+
+class TransformerRoPEEncoder(nn.Module):
+    """Transformer encoder with Rotary Position Embeddings (RoPE) and local attention."""
+
+    def __init__(
+        self,
+        num_features: int,
+        d_model: int = 416,
+        nhead: int = 8,
+        num_layers: int = 2,
+        dim_feedforward: int = 1664,
+        attn_window: int = 200,
+        dropout: float = 0.1,
+    ) -> None:
+        super().__init__()
+
+        self.attn_window = attn_window
+        self.in_proj = nn.Linear(num_features, d_model)
+        self.layers = nn.ModuleList(
+            [
+                TransformerRoPEEncoderLayer(
+                    d_model=d_model,
+                    nhead=nhead,
+                    dim_feedforward=dim_feedforward,
+                    dropout=dropout,
+                )
+                for _ in range(num_layers)
+            ]
+        )
+        self.final_norm = nn.LayerNorm(d_model)
+        self.out_proj = nn.Linear(d_model, num_features)
+
+    def _local_mask(self, T: int, device: torch.device) -> torch.Tensor:
+        # F.scaled_dot_product_attention boolean mask: True = ATTEND, False = MASK OUT
+        idx = torch.arange(T, device=device)
+        return (idx.unsqueeze(0) - idx.unsqueeze(1)).abs() <= self.attn_window
+
+    def forward(self, inputs: torch.Tensor) -> torch.Tensor:
+        # inputs: (T, N, num_features)
+        x = self.in_proj(inputs)
+        T = x.size(0)
+
+        # check if the input is less than chunk size, if so, process the entire input at once
+        chunk_size = 626
+        if T <= chunk_size:
+            mask = self._local_mask(T, x.device) if self.attn_window else None
+            for layer in self.layers:
+                x = layer(x, attn_mask=mask)
+            return self.out_proj(self.final_norm(x))
+
+        # if input is larger than chunk size, process in chunks with overlap 
+        overlap = self.attn_window  # 200
+        step = chunk_size - 2 * overlap  # 226
+        mask = self._local_mask(chunk_size, x.device)
+        outputs = []
+
+        for start in range(0, T, step):
+            win_start = max(0, start - overlap)
+            win_end = min(T, start + step + overlap)
+            chunk = x[win_start:win_end]
+
+            chunk_mask = (
+                mask
+                if chunk.size(0) == chunk_size
+                else self._local_mask(chunk.size(0), x.device)
+            )
+            for layer in self.layers:
+                chunk = layer(chunk, attn_mask=chunk_mask)
+
+            core_start = start - win_start
+            core_end = min(T, start + step) - win_start
+            outputs.append(chunk[core_start:core_end])
+
+            if start + step >= T:
+                break
+
+        return self.out_proj(self.final_norm(torch.cat(outputs, dim=0)))

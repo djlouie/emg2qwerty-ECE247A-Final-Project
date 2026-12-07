@@ -1,0 +1,20 @@
+{
+  "model": "GRUSkipEncoder",
+  "model_cfg": "gru_skip",
+  "decoder": "CTCGreedyDecoder",
+  "lr": 0.0005,
+  "seed": 1501,
+  "total_params": 5262136,
+  "trainable_params": 5262136,
+  "checkpoint": "/mnt/c/Users/dylan/Documents/GitHub/emg2qwerty-ECE247A-Final-Project/logs/2026-12-07/09-09-17/checkpoints/epoch=35-step=4320.ckpt",
+  "val/loss": 1.0381824970245361,
+  "val/CER": 31.32476806640625,
+  "val/IER": 10.10190486907959,
+  "val/DER": 3.3451483249664307,
+  "val/SER": 17.877714157104492,
+  "test/loss": 1.1091440916061401,
+  "test/CER": 39.42079162597656,
+  "test/IER": 25.221525192260742,
+  "test/DER": 0.3674086928367615,
+  "test/SER": 13.831856727600098
+}

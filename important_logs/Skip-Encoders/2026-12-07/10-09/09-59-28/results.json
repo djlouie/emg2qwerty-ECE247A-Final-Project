@@ -1,0 +1,20 @@
+{
+  "model": "CNNLSTMSkipEncoder",
+  "model_cfg": "cnnlstm_skip",
+  "decoder": "CTCGreedyDecoder",
+  "lr": 0.001,
+  "seed": 1501,
+  "total_params": 5143715,
+  "trainable_params": 5143715,
+  "checkpoint": "/mnt/c/Users/dylan/Documents/GitHub/emg2qwerty-ECE247A-Final-Project/logs/2026-12-07/09-59-28/checkpoints/epoch=37-step=4560.ckpt",
+  "val/loss": 0.9123581647872925,
+  "val/CER": 29.397430419921875,
+  "val/IER": 10.301284790039062,
+  "val/DER": 1.9273371696472168,
+  "val/SER": 17.168807983398438,
+  "test/loss": 2.06498122215271,
+  "test/CER": 85.49816131591797,
+  "test/IER": 84.93624114990234,
+  "test/DER": 0.0,
+  "test/SER": 0.5619191527366638
+}

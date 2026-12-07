@@ -148,8 +148,15 @@ def main(config: DictConfig):
             train_cfg = OmegaConf.load(train_cfg_path)
             train_lr = float(train_cfg.optimizer.lr)
 
+    # Resolve encoder class name if using standardized EMGCTCModule, otherwise fall back to module name
+    if "encoder" in config.module and config.module.encoder is not None:
+        model_name = config.module.encoder._target_.split(".")[-1]
+    else:
+        model_name = config.module._target_.split(".")[-1]
+
     summary = {
-        "model": config.module._target_.split(".")[-1],
+        "model": model_name,
+        "model_cfg": HydraConfig.get().runtime.choices.get("model", None),
         "decoder": config.decoder._target_.split(".")[-1],
         "lr": train_lr,
         "seed": int(config.seed),

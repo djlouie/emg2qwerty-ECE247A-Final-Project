@@ -1,0 +1,20 @@
+# @package _global_
+module:
+  _target_: emg2qwerty.lightning.EMGCTCModule
+  in_features: 528
+  mlp_features: [384]
+  encoder:
+    _target_: emg2qwerty.modules.CNNBiGRUSkipEncoder
+    num_features: 768
+    cnn_channels: 384
+    rnn_hidden: 208
+    rnn_layers: 2
+    kernel_size1: 5
+    kernel_size2: 5
+    padding1: 2
+    padding2: 2
+
+datamodule:
+  _target_: emg2qwerty.lightning.WindowedEMGDataModule
+  window_length: 8000
+  padding: [1800, 200]

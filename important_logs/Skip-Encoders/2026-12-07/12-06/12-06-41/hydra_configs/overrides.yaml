@@ -1,0 +1,7 @@
+- user=single_user
+- dataset.root=/home/dylan/emg2qwerty_data
+- trainer.accelerator=gpu
+- trainer.devices=1
+- num_workers=6
+- model=cnnbigru_lrf
+- optimizer.lr=0.001

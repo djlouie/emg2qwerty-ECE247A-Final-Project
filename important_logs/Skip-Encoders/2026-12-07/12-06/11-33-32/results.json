@@ -1,0 +1,20 @@
+{
+  "model": "CNNBiGRUSkipEncoder",
+  "model_cfg": "cnnbigru_skip",
+  "decoder": "CTCGreedyDecoder",
+  "lr": 0.0005,
+  "seed": 1501,
+  "total_params": 5317411,
+  "trainable_params": 5317411,
+  "checkpoint": "/mnt/c/Users/dylan/Documents/GitHub/emg2qwerty-ECE247A-Final-Project/logs/2026-12-07/11-33-32/checkpoints/epoch=38-step=4680.ckpt",
+  "val/loss": 0.8593284487724304,
+  "val/CER": 27.802392959594727,
+  "val/IER": 8.24102783203125,
+  "val/DER": 2.5919361114501953,
+  "val/SER": 16.96942901611328,
+  "test/loss": 0.8421881794929504,
+  "test/CER": 27.75016212463379,
+  "test/IER": 8.061378479003906,
+  "test/DER": 1.5344716310501099,
+  "test/SER": 18.154312133789062
+}
