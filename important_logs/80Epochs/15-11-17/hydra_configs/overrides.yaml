@@ -1,0 +1,9 @@
+- user=single_user
+- dataset.root=/home/dylan/emg2qwerty_data
+- checkpoint="/mnt/c/Users/dylan/Documents/GitHub/emg2qwerty-ECE247A-Final-Project/important_logs/80Epochs/14-36-56/checkpoints/epoch=78-step=9480.ckpt"
+- train=False
+- trainer.accelerator=cpu
+- trainer.devices=1
+- num_workers=2
+- decoder=ctc_beam
+- model=cnnbigru_skip

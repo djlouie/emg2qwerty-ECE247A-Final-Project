@@ -1,0 +1,20 @@
+{
+  "model": "CNNBiGRUEncoder",
+  "model_cfg": "cnnbigru_lrf",
+  "decoder": "CTCBeamDecoder",
+  "lr": 0.001,
+  "seed": 1501,
+  "total_params": 5301219,
+  "trainable_params": 5301219,
+  "checkpoint": "/mnt/c/Users/dylan/Documents/GitHub/emg2qwerty-ECE247A-Final-Project/logs/2026-12-07/13-26-13/checkpoints/epoch=74-step=9000.ckpt",
+  "val/loss": 0.60410475730896,
+  "val/CER": 10.766504287719727,
+  "val/IER": 2.724855899810791,
+  "val/DER": 2.1267168521881104,
+  "val/SER": 5.914931297302246,
+  "test/loss": 0.5907328724861145,
+  "test/CER": 8.493624687194824,
+  "test/IER": 2.63669753074646,
+  "test/DER": 0.691592812538147,
+  "test/SER": 5.1653337478637695
+}
