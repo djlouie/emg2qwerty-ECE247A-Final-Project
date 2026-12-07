@@ -1,0 +1,19 @@
+{
+  "model": "LSTMModule",
+  "decoder": "CTCGreedyDecoder",
+  "lr": 0.001,
+  "seed": 1501,
+  "total_params": 5253875,
+  "trainable_params": 5253875,
+  "checkpoint": "/mnt/c/Users/dylan/Documents/GitHub/emg2qwerty-ECE247A-Final-Project/logs/2026-12-04/04-00-20/checkpoints/epoch=38-step=4680.ckpt",
+  "val/loss": 1.1042680740356445,
+  "val/CER": 35.06867599487305,
+  "val/IER": 11.940629005432129,
+  "val/DER": 3.3673017024993896,
+  "val/SER": 19.760744094848633,
+  "test/loss": 1.0992889404296875,
+  "test/CER": 38.05921936035156,
+  "test/IER": 20.3587646484375,
+  "test/DER": 0.3241841495037079,
+  "test/SER": 17.376270294189453
+}

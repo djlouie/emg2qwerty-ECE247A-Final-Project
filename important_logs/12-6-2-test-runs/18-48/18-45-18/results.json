@@ -1,0 +1,19 @@
+{
+  "model": "GRUModule",
+  "decoder": "CTCGreedyDecoder",
+  "lr": 0.0005,
+  "seed": 1501,
+  "total_params": 5259064,
+  "trainable_params": 5259064,
+  "checkpoint": "/mnt/c/Users/dylan/Documents/GitHub/emg2qwerty-ECE247A-Final-Project/logs/2026-12-04/03-50-14/checkpoints/epoch=39-step=4800.ckpt",
+  "val/loss": 1.044508695602417,
+  "val/CER": 32.58750534057617,
+  "val/IER": 8.440407752990723,
+  "val/DER": 3.278688430786133,
+  "val/SER": 20.868410110473633,
+  "test/loss": 1.6550050973892212,
+  "test/CER": 66.19840240478516,
+  "test/IER": 61.03306579589844,
+  "test/DER": 0.021612275391817093,
+  "test/SER": 5.143721580505371
+}
