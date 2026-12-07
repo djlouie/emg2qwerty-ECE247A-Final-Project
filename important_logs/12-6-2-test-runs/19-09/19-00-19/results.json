@@ -1,0 +1,19 @@
+{
+  "model": "CNNRNNModule",
+  "decoder": "CTCGreedyDecoder",
+  "lr": 0.001,
+  "seed": 1501,
+  "total_params": 4766371,
+  "trainable_params": 4766371,
+  "checkpoint": "/mnt/c/Users/dylan/Documents/GitHub/emg2qwerty-ECE247A-Final-Project/important_logs/TransfomerAndCNNRNN/2026-12-05/23-32-52/checkpoints/epoch=38-step=4680.ckpt",
+  "val/loss": 0.75552898645401,
+  "val/CER": 23.593265533447266,
+  "val/IER": 4.8737263679504395,
+  "val/DER": 3.3673017024993896,
+  "val/SER": 15.352237701416016,
+  "test/loss": 0.9331356287002563,
+  "test/CER": 30.213960647583008,
+  "test/IER": 16.360492706298828,
+  "test/DER": 0.3457964062690735,
+  "test/SER": 13.507672309875488
+}

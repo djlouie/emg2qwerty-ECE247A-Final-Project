@@ -1,0 +1,19 @@
+{
+  "model": "TDSConvCTCModule",
+  "decoder": "CTCGreedyDecoder",
+  "lr": 0.0005,
+  "seed": 1501,
+  "total_params": 5293315,
+  "trainable_params": 5293315,
+  "checkpoint": "/mnt/c/Users/dylan/Documents/GitHub/emg2qwerty-ECE247A-Final-Project/logs/2026-12-04/03-12-10/checkpoints/epoch=39-step=4800.ckpt",
+  "val/loss": 0.9779646992683411,
+  "val/CER": 29.818342208862305,
+  "val/IER": 11.696943283081055,
+  "val/DER": 1.4842711687088013,
+  "val/SER": 16.637128829956055,
+  "test/loss": 0.9554510712623596,
+  "test/CER": 30.775880813598633,
+  "test/IER": 10.460341453552246,
+  "test/DER": 1.5344716310501099,
+  "test/SER": 18.78106689453125
+}

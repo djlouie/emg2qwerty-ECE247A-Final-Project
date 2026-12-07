@@ -1,0 +1,6 @@
+- user=single_user
+- checkpoint="/mnt/c/Users/dylan/Documents/GitHub/emg2qwerty-ECE247A-Final-Project/important_logs/TransfomerAndCNNRNN/2026-12-05/19-15-56/checkpoints/epoch=37-step=4560.ckpt"
+- train=False
+- trainer.accelerator=gpu
+- decoder=ctc_greedy
+- model=transformer

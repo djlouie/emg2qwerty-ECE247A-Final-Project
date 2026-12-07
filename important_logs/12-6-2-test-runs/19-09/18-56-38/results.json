@@ -1,0 +1,19 @@
+{
+  "model": "RNNModule",
+  "decoder": "CTCGreedyDecoder",
+  "lr": 0.001,
+  "seed": 1501,
+  "total_params": 5298563,
+  "trainable_params": 5298563,
+  "checkpoint": "/mnt/c/Users/dylan/Documents/GitHub/emg2qwerty-ECE247A-Final-Project/logs/2026-12-04/03-19-29/checkpoints/epoch=39-step=4800.ckpt",
+  "val/loss": 1.9377520084381104,
+  "val/CER": 75.80859375,
+  "val/IER": 65.13070678710938,
+  "val/DER": 0.1550731062889099,
+  "val/SER": 10.522817611694336,
+  "test/loss": 1.7644656896591187,
+  "test/CER": 74.97298431396484,
+  "test/IER": 69.95893859863281,
+  "test/DER": 0.0,
+  "test/SER": 5.014048099517822
+}

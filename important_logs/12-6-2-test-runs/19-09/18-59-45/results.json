@@ -1,0 +1,19 @@
+{
+  "model": "TransformerModule",
+  "decoder": "CTCGreedyDecoder",
+  "lr": 0.001,
+  "seed": 1501,
+  "total_params": 5286787,
+  "trainable_params": 5286787,
+  "checkpoint": "/mnt/c/Users/dylan/Documents/GitHub/emg2qwerty-ECE247A-Final-Project/important_logs/TransfomerAndCNNRNN/2026-12-05/19-07-25/checkpoints/epoch=38-step=4680.ckpt",
+  "val/loss": 1.0667654275894165,
+  "val/CER": 37.72706985473633,
+  "val/IER": 21.089942932128906,
+  "val/DER": 1.7058041095733643,
+  "val/SER": 14.93132495880127,
+  "test/loss": 1.0825992822647095,
+  "test/CER": 39.55046463012695,
+  "test/IER": 19.364599227905273,
+  "test/DER": 1.9451048374176025,
+  "test/SER": 18.240760803222656
+}
