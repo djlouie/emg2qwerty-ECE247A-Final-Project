@@ -105,6 +105,7 @@ def main(config: DictConfig):
                 select_every_n_epochs=craig_cfg.select_every_n_epochs,
                 grad_mode=craig_cfg.grad_mode,
                 proj_dim=craig_cfg.proj_dim,
+                distance_metric=craig_cfg.get("distance_metric", "cosine"),
                 normalize_weights=craig_cfg.normalize_weights,
                 weight_clip_max=craig_cfg.get("weight_clip_max", 3.0),
                 use_weights=craig_cfg.get("use_weights", True),
@@ -114,8 +115,6 @@ def main(config: DictConfig):
                 seed=config.seed,
             )
         )
-        datamodule._reload_train_dataloader = True
-        trainer_kwargs["reload_dataloaders_every_n_epochs"] = 1
 
     # Initialize trainer
     trainer = pl.Trainer(

@@ -62,7 +62,6 @@ class WindowedEMGDataModule(pl.LightningDataModule):
         # Optional weighted subset state for CRAIG / subset selection
         self._subset_indices: Sequence[int] | None = None
         self._subset_weights: Sequence[float] | None = None
-        self._reload_train_dataloader: bool = False
 
     def set_train_subset(
         self, indices: Sequence[int], weights: Sequence[float] | None = None
@@ -140,9 +139,6 @@ class WindowedEMGDataModule(pl.LightningDataModule):
                 indices=self._subset_indices,
                 weights=self._subset_weights,
             )
-        use_persistent = (
-            self.num_workers > 0 and not self._reload_train_dataloader
-        )
         return DataLoader(
             dataset,
             batch_size=self.batch_size,
@@ -150,7 +146,7 @@ class WindowedEMGDataModule(pl.LightningDataModule):
             num_workers=self.num_workers,
             collate_fn=WindowedEMGDataset.collate,
             pin_memory=True,
-            persistent_workers=use_persistent,
+            persistent_workers=self.num_workers > 0,
         )
 
     def train_eval_dataloader(self, batch_size: int | None = None) -> DataLoader:

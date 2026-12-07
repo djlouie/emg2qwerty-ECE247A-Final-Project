@@ -121,6 +121,61 @@ class RandomBandRotation:
 
 
 @dataclass
+class Resample:
+    """Downsamples/resamples raw EMG along the time dimension (dim 0).
+
+    Args:
+        orig_freq (int): Original sampling rate in Hz. (default: 2000)
+        new_freq (int): Target sampling rate in Hz. (default: 1000)
+        method (str): Resampling method:
+            - ``"sinc"``: Anti-aliased sinc resampling via
+              ``torchaudio.transforms.Resample`` (simulates hardware ADC + low-pass filter).
+            - ``"decimate"``: Naive integer striding ``x[::factor]`` without
+              anti-aliasing (useful for aliasing ablation).
+    """
+
+    orig_freq: int = 2000
+    new_freq: int = 1000
+    method: str = "sinc"
+
+    def __post_init__(self) -> None:
+        if self.orig_freq <= 0 or self.new_freq <= 0:
+            raise ValueError("orig_freq and new_freq must be positive integers.")
+        if self.method not in {"sinc", "decimate"}:
+            raise ValueError(
+                f"Unsupported resample method={self.method!r}. Use 'sinc' or 'decimate'."
+            )
+        if self.method == "decimate":
+            if self.orig_freq % self.new_freq != 0:
+                raise ValueError(
+                    f"decimate requires orig_freq ({self.orig_freq}) divisible by "
+                    f"new_freq ({self.new_freq})."
+                )
+            self.factor = self.orig_freq // self.new_freq
+            self.resampler = None
+        else:
+            self.factor = 1
+            self.resampler = (
+                torchaudio.transforms.Resample(
+                    orig_freq=self.orig_freq, new_freq=self.new_freq
+                )
+                if self.new_freq != self.orig_freq
+                else None
+            )
+
+    def __call__(self, tensor: torch.Tensor) -> torch.Tensor:
+        if self.new_freq == self.orig_freq:
+            return tensor
+        if self.method == "decimate":
+            return tensor[:: self.factor]
+        assert self.resampler is not None
+        # (T, bands, C) -> (bands, C, T) -> resample -> (T_new, bands, C)
+        x = tensor.movedim(0, -1).float()
+        x = self.resampler(x)
+        return x.movedim(-1, 0)
+
+
+@dataclass
 class TemporalAlignmentJitter:
     """Applies a temporal jittering augmentation that randomly jitters the
     alignment of left and right EMG data by up to ``max_offset`` timesteps.

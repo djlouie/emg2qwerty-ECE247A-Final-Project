@@ -1,0 +1,49 @@
+# @package _global_
+# 500 Hz sampling rate (Nyquist = 250 Hz). Pass: transforms=sr_500 module.in_features=144
+to_tensor:
+  _target_: emg2qwerty.transforms.ToTensor
+  fields: [emg_left, emg_right]
+
+resample:
+  _target_: emg2qwerty.transforms.Resample
+  orig_freq: 2000
+  new_freq: 500
+  method: sinc  # 'sinc' (anti-aliased) or 'decimate' (naive striding)
+
+band_rotation:
+  _target_: emg2qwerty.transforms.ForEach
+  transform:
+    _target_: emg2qwerty.transforms.RandomBandRotation
+    offsets: [-1, 0, 1]
+
+temporal_jitter:
+  _target_: emg2qwerty.transforms.TemporalAlignmentJitter
+  max_offset: 30  # Max 60ms jitter for 500Hz EMG
+
+logspec:
+  _target_: emg2qwerty.transforms.LogSpectrogram
+  n_fft: 16  # 32ms window -> 9 freq bins (31.25 Hz/bin) -> in_features = 9 * 16 = 144
+  hop_length: 4  # 8ms hop -> preserves exact 125Hz spectrogram frame rate (622 frames)
+
+specaug:
+  _target_: emg2qwerty.transforms.SpecAugment
+  n_time_masks: 3
+  time_mask_param: 25  # Max 200ms per time mask (still 125Hz)
+  n_freq_masks: 2
+  freq_mask_param: 1
+
+transforms:
+  train:
+    - ${to_tensor}
+    - ${resample}
+    - ${band_rotation}
+    - ${temporal_jitter}
+    - ${logspec}
+    - ${specaug}
+
+  val:
+    - ${to_tensor}
+    - ${resample}
+    - ${logspec}
+
+  test: ${transforms.val}

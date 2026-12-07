@@ -25,6 +25,7 @@ craig:
   select_every_n_epochs: 5  # Re-select coreset every N epochs
   grad_mode: last_layer_proj  # 'last_layer_proj' or 'bias'
   proj_dim: 16  # JL projection dim for last-layer weight gradients
+  distance_metric: cosine  # 'cosine' or 'euclidean'
   normalize_weights: True  # Keep average sample weight == 1.0
   weight_clip_max: 3.0  # Cap extreme cluster weights to prevent CTC spikes (null to disable)
   use_weights: True  # Set False for unweighted CRAIG ablation
