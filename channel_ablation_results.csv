@@ -1,0 +1,6 @@
+run_name,electrode_channels_k,electrodes_used,in_features,max_epochs,best_epoch,run_folder,val_CER,test_CER,val_SER_sub,val_IER_ins,val_DER_del,test_SER_sub,test_IER_ins,test_DER_del,val_loss,test_loss,wall_clock_min,notes
+baseline,16,all 16 per band,528,40,35,logs/2026-12-01/00-58-08,22.06,24.64,14.09,5.96,2.02,16.62,5.79,2.23,0.744,0.778,,"course baseline, 40 epochs"
+k8_even,8,every other electrode,264,40,39,logs/2026-12-02/01-01-08,27.16,29.09,16.42,8.79,1.95,18.5,8.52,2.07,0.865,0.908,,"k=8, evenly spaced; 40 epochs, CPU test"
+k4_even,4,every fourth electrode,132,40,36,logs/2026-12-02/02-12-27,37.48,42.04,19.98,15.73,1.77,23.3,16.71,2.03,1.186,1.309,,"k=4, evenly spaced; 40 epochs, still improving at epoch 36, CPU test"
+k12_spaced,12,spaced 12 of 16,396,40,38,logs/2026-12-03/07-33-43,25.45,26.41,15.51,7.71,2.24,17.98,5.79,2.64,0.83,0.84,,"k=12, spaced every 4/3 electrodes; 40 epochs; CPU test; val CER misses 24.06 threshold"
+k14_spaced,14,spaced 14 of 16,462,40,38,logs/2026-12-04/07-28-58,24.57,25.31,14.6,8.02,1.95,16.19,7.05,2.07,0.794,0.792,,"k=14, spaced; 40 epochs; CPU test; val CER misses 24.06 threshold by 0.51"

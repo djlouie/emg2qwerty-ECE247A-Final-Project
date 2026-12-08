@@ -25,9 +25,14 @@ specaug:
   n_freq_masks: 2
   freq_mask_param: 4
 
+channel_select:
+  _target_: emg2qwerty.transforms.SelectElectrodes
+  num_channels: 14
+
 transforms:
   train:
     - ${to_tensor}
+    - ${channel_select}
     - ${band_rotation}
     - ${temporal_jitter}
     - ${logspec}
@@ -35,6 +40,7 @@ transforms:
 
   val:
     - ${to_tensor}
+    - ${channel_select}
     - ${logspec}
 
   test: ${transforms.val}

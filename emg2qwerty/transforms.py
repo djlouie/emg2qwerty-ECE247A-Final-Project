@@ -243,3 +243,21 @@ class SpecAugment:
 
         # (..., C, freq, T) -> (T, ..., C, freq)
         return x.movedim(-1, 0)
+
+
+@dataclass
+class SelectElectrodes:
+    """Keeps k evenly spaced electrode channels per band.
+    Input is (T, bands, 16); output is (T, bands, k)."""
+    num_channels: int = 16
+
+    def __post_init__(self) -> None:
+        if 16 % self.num_channels == 0:
+            self.indices = list(range(0, 16, 16 // self.num_channels))
+        else:
+            idx = np.linspace(0, 15, self.num_channels).round().astype(int).tolist()
+            assert len(set(idx)) == self.num_channels, "spacing collapsed"
+            self.indices = idx
+
+    def __call__(self, tensor: torch.Tensor) -> torch.Tensor:
+        return tensor[..., self.indices]
