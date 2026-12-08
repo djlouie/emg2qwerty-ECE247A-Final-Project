@@ -1125,3 +1125,231 @@ class TransformerRoPEEncoder(nn.Module):
                 break
 
         return self.out_proj(self.final_norm(torch.cat(outputs, dim=0)))
+
+class ConformerConvModule(nn.Module):
+    """Conformer depthwise-separable temporal convolution module using GroupNorm
+    (instead of BatchNorm1d) to prevent cross-session drift on long test sequences.
+    Expects and returns (T, N, d_model).
+    """
+
+    def __init__(
+        self,
+        d_model: int,
+        kernel_size: int = 15,
+        dropout: float = 0.1,
+    ) -> None:
+        super().__init__()
+        assert kernel_size % 2 == 1, "kernel_size must be odd for symmetric padding"
+        self.norm = nn.LayerNorm(d_model)
+        self.pw_conv1 = nn.Conv1d(d_model, 2 * d_model, kernel_size=1)
+        self.dw_conv = nn.Conv1d(
+            d_model,
+            d_model,
+            kernel_size=kernel_size,
+            padding=kernel_size // 2,
+            groups=d_model,
+        )
+        # GroupNorm avoids BatchNorm running-stat drift on 140k-frame test sessions
+        self.group_norm = nn.GroupNorm(num_groups=32, num_channels=d_model)
+        self.act = nn.SiLU()
+        self.pw_conv2 = nn.Conv1d(d_model, d_model, kernel_size=1)
+        self.dropout = nn.Dropout(dropout)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        # x: (T, N, D) -> (N, D, T) for Conv1d
+        h = self.norm(x).permute(1, 2, 0)
+        h = F.glu(self.pw_conv1(h), dim=1)  # (N, D, T)
+        h = self.dw_conv(h)
+        h = self.act(self.group_norm(h))
+        h = self.dropout(self.pw_conv2(h))
+        return h.permute(2, 0, 1)  # (T, N, D)
+
+
+class ConformerRoPEEncoderLayer(nn.Module):
+    """Macaron Conformer block reusing RotaryPositionalEmbedding:
+    0.5 * FFN -> RoPE Self-Attention -> Depthwise Conv (GroupNorm) -> 0.5 * FFN -> LayerNorm
+    """
+
+    def __init__(
+        self,
+        d_model: int,
+        nhead: int,
+        dim_feedforward: int = 768,
+        conv_kernel_size: int = 15,
+        dropout: float = 0.1,
+    ) -> None:
+        super().__init__()
+        if d_model % nhead != 0:
+            raise ValueError(f"d_model ({d_model}) must be divisible by nhead ({nhead})")
+
+        self.d_model = d_model
+        self.nhead = nhead
+        self.head_dim = d_model // nhead
+        self.dropout = dropout
+
+        # 1. First half-step Macaron FFN
+        self.ffn1_norm = nn.LayerNorm(d_model)
+        self.ffn1 = nn.Sequential(
+            nn.Linear(d_model, dim_feedforward),
+            nn.SiLU(),
+            nn.Dropout(dropout),
+            nn.Linear(dim_feedforward, d_model),
+            nn.Dropout(dropout),
+        )
+
+        # 2. Pre-LN Multi-Head Self-Attention with your RotaryPositionalEmbedding
+        self.attn_norm = nn.LayerNorm(d_model)
+        self.qkv_proj = nn.Linear(d_model, 3 * d_model)
+        self.out_proj = nn.Linear(d_model, d_model)
+        self.rope = RotaryPositionalEmbedding(self.head_dim)
+        self.attn_drop = nn.Dropout(dropout)
+
+        # 3. Gated Depthwise Convolution Module (GroupNorm)
+        self.conv_module = ConformerConvModule(
+            d_model=d_model,
+            kernel_size=conv_kernel_size,
+            dropout=dropout,
+        )
+
+        # 4. Second half-step Macaron FFN + final block LayerNorm
+        self.ffn2_norm = nn.LayerNorm(d_model)
+        self.ffn2 = nn.Sequential(
+            nn.Linear(d_model, dim_feedforward),
+            nn.SiLU(),
+            nn.Dropout(dropout),
+            nn.Linear(dim_feedforward, d_model),
+            nn.Dropout(dropout),
+        )
+        self.final_norm = nn.LayerNorm(d_model)
+
+    def _self_attention(
+        self, x: torch.Tensor, attn_mask: torch.Tensor | None
+    ) -> torch.Tensor:
+        # x: (T, N, D)
+        T, N, D = x.shape
+
+        # (T, N, 3*D) -> (T, N, 3, nhead, head_dim) -> (3, N, nhead, T, head_dim)
+        qkv = self.qkv_proj(x).view(T, N, 3, self.nhead, self.head_dim)
+        q, k, v = qkv.permute(2, 1, 3, 0, 4).unbind(0)
+
+        # Apply cached RoPE to Q and K
+        q, k = self.rope(q, k)
+
+        attn_out = F.scaled_dot_product_attention(
+            q,
+            k,
+            v,
+            attn_mask=attn_mask,
+            dropout_p=self.dropout if self.training else 0.0,
+            is_causal=False,
+        )  # (N, nhead, T, head_dim)
+
+        attn_out = attn_out.permute(2, 0, 1, 3).contiguous().view(T, N, D)
+        return self.attn_drop(self.out_proj(attn_out))
+
+    def forward(
+        self, x: torch.Tensor, attn_mask: torch.Tensor | None = None
+    ) -> torch.Tensor:
+        x = x + 0.5 * self.ffn1(self.ffn1_norm(x))
+        x = x + self._self_attention(self.attn_norm(x), attn_mask=attn_mask)
+        x = x + self.conv_module(x)
+        x = x + 0.5 * self.ffn2(self.ffn2_norm(x))
+        return self.final_norm(x)
+
+
+class ConformerRoPEEncoder(nn.Module):
+    """Conformer encoder combining a wide Conv1d+GroupNorm motor-unit front-end,
+    Rotary Position Embeddings (RoPE), GroupNorm depthwise convolutions, and
+    overlapped local attention chunking (~5.29M total EMGCTCModule parameters).
+    """
+
+    def __init__(
+        self,
+        num_features: int,
+        d_model: int = 256,
+        nhead: int = 8,
+        num_layers: int = 3,
+        dim_feedforward: int = 768,
+        conv_kernel_size: int = 15,
+        stem_kernel_size: int = 9,
+        attn_window: int = 200,
+        dropout: float = 0.1,
+    ) -> None:
+        super().__init__()
+
+        self.attn_window = attn_window
+
+        # Wide temporal Conv1d + GroupNorm front-end (from cnnbigru_lrf insight)
+        # Denoises raw 10 ms spectrogram frames before attention/conv blocks
+        self.conv_stem = nn.Sequential(
+            nn.Conv1d(
+                num_features,
+                d_model,
+                kernel_size=stem_kernel_size,
+                padding=stem_kernel_size // 2,
+            ),
+            nn.GroupNorm(num_groups=32, num_channels=d_model),
+            nn.SiLU(),
+            nn.Dropout(dropout),
+        )
+
+        self.layers = nn.ModuleList(
+            [
+                ConformerRoPEEncoderLayer(
+                    d_model=d_model,
+                    nhead=nhead,
+                    dim_feedforward=dim_feedforward,
+                    conv_kernel_size=conv_kernel_size,
+                    dropout=dropout,
+                )
+                for _ in range(num_layers)
+            ]
+        )
+        self.final_norm = nn.LayerNorm(d_model)
+        self.out_proj = nn.Linear(d_model, num_features)
+
+    def _local_mask(self, T: int, device: torch.device) -> torch.Tensor:
+        # F.scaled_dot_product_attention boolean mask: True = ATTEND, False = MASK OUT
+        idx = torch.arange(T, device=device)
+        return (idx.unsqueeze(0) - idx.unsqueeze(1)).abs() <= self.attn_window
+
+    def forward(self, inputs: torch.Tensor) -> torch.Tensor:
+        # inputs: (T, N, num_features) -> (N, num_features, T) for Conv1d stem
+        x = self.conv_stem(inputs.permute(1, 2, 0)).permute(2, 0, 1)  # (T, N, d_model)
+        T = x.size(0)
+
+        # If input fits in chunk_size, process entire sequence at once
+        chunk_size = 626
+        if T <= chunk_size:
+            mask = self._local_mask(T, x.device) if self.attn_window else None
+            for layer in self.layers:
+                x = layer(x, attn_mask=mask)
+            return self.out_proj(self.final_norm(x))
+
+        # Otherwise process in overlapped chunks so attention + conv boundaries stay exact
+        overlap = self.attn_window  # 200
+        step = chunk_size - 2 * overlap  # 226
+        mask = self._local_mask(chunk_size, x.device)
+        outputs = []
+
+        for start in range(0, T, step):
+            win_start = max(0, start - overlap)
+            win_end = min(T, start + step + overlap)
+            chunk = x[win_start:win_end]
+
+            chunk_mask = (
+                mask
+                if chunk.size(0) == chunk_size
+                else self._local_mask(chunk.size(0), x.device)
+            )
+            for layer in self.layers:
+                chunk = layer(chunk, attn_mask=chunk_mask)
+
+            core_start = start - win_start
+            core_end = min(T, start + step) - win_start
+            outputs.append(chunk[core_start:core_end])
+
+            if start + step >= T:
+                break
+
+        return self.out_proj(self.final_norm(torch.cat(outputs, dim=0)))
